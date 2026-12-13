@@ -386,6 +386,9 @@ function iniciarSincronizacaoRealtime() {
         <button onclick="abrirModalControleInterno()" class="inline-flex items-center gap-2 px-3 py-2 rounded-2xl bg-purple-100 text-purple-700 text-xs font-bold hover:bg-purple-200 transition shadow-sm" title="Controle Interno Aiko & Gabs">
           <i data-lucide="calculator" class="w-4 h-4"></i> Controle Interno
         </button>
+        <button onclick="abrirPaginaProofs()" class="inline-flex items-center gap-2 px-3 py-2 rounded-2xl bg-pink-100 text-pink-700 text-xs font-bold hover:bg-pink-200 transition shadow-sm" title="Gerenciar Proofs (Seller, Warehouse e Brasil)">
+          <i data-lucide="camera" class="w-4 h-4"></i> Proofs (3 Etapas)
+        </button>
       </div>
     </div>
 
@@ -700,6 +703,243 @@ function iniciarSincronizacaoRealtime() {
     <div id="infoPaginacaoCatalogo" class="text-center pb-6"></div>
   </section>
 
+
+  <!-- PÁGINA INTEIRA DE PROOFS (3 ETAPAS: SELLER, WAREHOUSE, BRASIL) -->
+  <section id="paginaProofs" class="hidden fade w-full space-y-5">
+    <div class="flex flex-wrap items-center justify-between gap-3 bg-white p-5 rounded-3xl border border-pink-100 shadow-md shadow-pink-100/50">
+      <div>
+        <h2 class="text-2xl font-bold text-pink-600 flex items-center gap-2">
+          <i data-lucide="camera" class="w-6 h-6 text-pink-500"></i> Central de Proofs (3 Etapas)
+        </h2>
+        <p class="text-xs text-slate-500 mt-0.5">Controle de fotos de comprovação: <b>1. Seller (Tailândia)</b> ➔ <b>2. Warehouse</b> ➔ <b>3. Brasil (Aiko &amp; Gabs)</b>. Se não enviaram, marque como <b>"Não teve"</b>.</p>
+      </div>
+      <button onclick="fecharPaginaProofs()" class="px-4 py-2.5 rounded-2xl bg-violet-100 text-violet-700 font-bold text-xs hover:bg-violet-200 transition flex items-center gap-1.5 shadow-sm">
+        <i data-lucide="arrow-left" class="w-4 h-4"></i> Voltar para o Admin
+      </button>
+    </div>
+
+    <!-- Resumo rápido de Proofs -->
+    <div id="resumoProofsCards" class="grid grid-cols-2 sm:grid-cols-5 gap-3"></div>
+
+    <!-- Ação em Lote (vários cards com 1 foto ou "Não teve") -->
+    <div class="bg-gradient-to-r from-pink-50 to-violet-50 p-4 rounded-3xl border border-pink-200 shadow-sm space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <span class="px-2.5 py-1 rounded-xl bg-pink-600 text-white text-xs font-extrabold" id="contadorSelecionadosProof">0 selecionados</span>
+          <span class="text-xs font-bold text-slate-700">Aplicar Proof em lote (marque os cards abaixo se a foto tiver vários cards juntos!)</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <button type="button" onclick="selecionarTodosProofsVisiveis(true)" class="px-2.5 py-1 rounded-xl bg-white border border-pink-200 text-[11px] font-bold text-pink-700 hover:bg-pink-100 transition">Marcar visíveis</button>
+          <button type="button" onclick="selecionarTodosProofsVisiveis(false)" class="px-2.5 py-1 rounded-xl bg-white border border-slate-200 text-[11px] font-bold text-slate-600 hover:bg-slate-100 transition">Desmarcar</button>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2.5">
+        <select id="batchEtapaProof" class="px-3 py-2 rounded-xl bg-white border border-pink-200 text-xs font-bold text-slate-700">
+          <option value="proofSeller">1ª Proof: Seller (Tailândia)</option>
+          <option value="proofWarehouse">2ª Proof: Warehouse</option>
+          <option value="proofBrasil">3ª Proof: Brasil (Chegou)</option>
+        </select>
+
+        <label class="px-3.5 py-2 rounded-xl bg-pink-600 hover:bg-pink-700 text-white text-xs font-bold cursor-pointer transition flex items-center gap-1.5 shadow-sm">
+          <i data-lucide="upload" class="w-3.5 h-3.5"></i> Enviar Foto para Selecionados
+          <input type="file" accept="image/*" onchange="aplicarProofLoteFoto(this)" class="hidden">
+        </label>
+
+        <button type="button" onclick="aplicarProofLoteNaoTeve()" class="px-3.5 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-800 border border-amber-300 text-xs font-bold transition flex items-center gap-1.5">
+          🚫 Marcar "Não teve" nos Selecionados
+        </button>
+      </div>
+    </div>
+
+    <!-- Filtros -->
+    <div class="bg-white p-4 rounded-3xl border border-violet-100 shadow-sm space-y-3">
+      <div class="flex flex-col sm:flex-row gap-2.5">
+        <div class="relative flex-1">
+          <input id="inputBuscaProofs" oninput="renderizarPaginaProofs()" placeholder="Buscar por nome do card, @joiner ou caixa..." class="w-full pl-4 pr-9 py-2.5 rounded-2xl bg-violet-50 border border-violet-200 text-xs focus:outline-none focus:ring-2 focus:ring-pink-300">
+          <button type="button" onclick="limparFiltroCardProofs()" id="btnLimparBuscaProofs" class="hidden absolute right-2.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-violet-200 hover:bg-violet-300 text-violet-800 text-xs font-bold flex items-center justify-center">&times;</button>
+        </div>
+        <select id="filtroCaixaProofs" onchange="renderizarPaginaProofs()" class="sm:w-56 px-3 py-2.5 rounded-2xl bg-violet-50 border border-violet-200 text-xs font-bold text-slate-700">
+          <option value="">Todas as Caixas</option>
+        </select>
+      </div>
+
+      <div id="filtrosStatusProofs" class="flex flex-wrap gap-1.5">
+        <button type="button" onclick="mudarFiltroEtapaProof('todos')" data-fproof="todos" class="btn-fproof px-3 py-1.5 rounded-xl text-xs font-bold bg-pink-600 text-white shadow-sm">Todos os Cards</button>
+        <button type="button" onclick="mudarFiltroEtapaProof('falta_seller')" data-fproof="falta_seller" class="btn-fproof px-3 py-1.5 rounded-xl text-xs font-bold bg-violet-50 text-violet-700 hover:bg-violet-100">⏳ Falta Seller</button>
+        <button type="button" onclick="mudarFiltroEtapaProof('falta_warehouse')" data-fproof="falta_warehouse" class="btn-fproof px-3 py-1.5 rounded-xl text-xs font-bold bg-violet-50 text-violet-700 hover:bg-violet-100">⏳ Falta Warehouse</button>
+        <button type="button" onclick="mudarFiltroEtapaProof('falta_brasil')" data-fproof="falta_brasil" class="btn-fproof px-3 py-1.5 rounded-xl text-xs font-bold bg-violet-50 text-violet-700 hover:bg-violet-100">⏳ Falta Brasil</button>
+        <button type="button" onclick="mudarFiltroEtapaProof('nao_teve')" data-fproof="nao_teve" class="btn-fproof px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-50 text-amber-700 hover:bg-amber-100">🚫 Com "Não teve"</button>
+        <button type="button" onclick="mudarFiltroEtapaProof('completos')" data-fproof="completos" class="btn-fproof px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-700 hover:bg-emerald-100">✅ 3/3 Resolvidos</button>
+      </div>
+    </div>
+
+    <!-- Lista de cards -->
+    <div id="listaCardsProofs" class="space-y-3"></div>
+  </section>
+
+
+  <!-- PÁGINA INTEIRA: COMPROVANTES (PENDENTES / HISTÓRICO / ARQUIVADOS) -->
+  <section id="paginaComprovantesAdmin" class="hidden fade w-full space-y-6">
+    <div class="flex flex-wrap items-center justify-between gap-3 bg-white p-5 rounded-3xl border border-violet-100 shadow-md shadow-violet-100">
+      <div>
+        <h2 class="text-2xl font-bold text-sky-700 flex items-center gap-2">
+          <i data-lucide="receipt" class="w-6 h-6 text-sky-600"></i> Central de Comprovantes (Joiners)
+        </h2>
+        <p class="text-xs text-slate-500">Confira, aprove, rejeite ou consulte o histórico e os arquivados de comprovantes das clientes.</p>
+      </div>
+      <button onclick="show('admin')" class="px-4 py-2.5 rounded-2xl bg-violet-100 text-violet-700 font-bold text-xs hover:bg-violet-200 transition flex items-center gap-1.5">
+        <i data-lucide="arrow-left" class="w-4 h-4"></i> Voltar para o Admin
+      </button>
+    </div>
+
+    <div class="bg-white rounded-3xl p-5 sm:p-6 border border-violet-100 shadow-sm space-y-4">
+      <div class="flex flex-wrap gap-2 border-b border-violet-100 pb-3">
+        <button id="btnAbaCompPendentes" onclick="mudarAbaComprovantesAdmin('pendentes')" class="px-4 py-2 rounded-xl bg-sky-100 text-sky-700 text-xs font-bold transition">Pendentes</button>
+        <button id="btnAbaCompHistorico" onclick="mudarAbaComprovantesAdmin('historico')" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold hover:bg-violet-100 transition">Histórico / Aprovados</button>
+        <button id="btnAbaCompArquivados" onclick="mudarAbaComprovantesAdmin('arquivados')" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold hover:bg-amber-100 transition">Arquivados</button>
+      </div>
+
+      <div id="tabCompPendentes" class="space-y-4">
+        <div id="containerListaComprovantes" class="space-y-4"></div>
+      </div>
+      <div id="tabCompHistorico" class="hidden space-y-4">
+        <div id="containerHistoricoComprovantes" class="space-y-4"></div>
+      </div>
+      <div id="tabCompArquivados" class="hidden space-y-4">
+        <div id="containerArquivadosComprovantes" class="space-y-4"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- PÁGINA INTEIRA: HISTÓRICO & ARQUIVO DE CARDS -->
+  <section id="paginaCardsHistoricoAdmin" class="hidden fade w-full space-y-6">
+    <div class="flex flex-wrap items-center justify-between gap-3 bg-white p-5 rounded-3xl border border-violet-100 shadow-md shadow-violet-100">
+      <div>
+        <h2 class="text-2xl font-bold text-violet-700 flex items-center gap-2">
+          <i data-lucide="package-check" class="w-6 h-6 text-violet-600"></i> Histórico & Arquivo de Photocards
+        </h2>
+        <p class="text-xs text-slate-500">Consulte os photocards que já chegaram ou foram entregues e arquivados.</p>
+      </div>
+      <button onclick="show('admin')" class="px-4 py-2.5 rounded-2xl bg-violet-100 text-violet-700 font-bold text-xs hover:bg-violet-200 transition flex items-center gap-1.5">
+        <i data-lucide="arrow-left" class="w-4 h-4"></i> Voltar para o Admin
+      </button>
+    </div>
+
+    <div class="bg-white rounded-3xl p-5 sm:p-6 border border-violet-100 shadow-sm space-y-4">
+      <div class="flex gap-2 border-b border-violet-100 pb-3">
+        <button onclick="mudarAbaCardsModal('historico')" id="btnTabCardHist" class="px-4 py-2 rounded-xl bg-violet-100 text-violet-700 text-xs font-bold transition">Histórico (Chegados)</button>
+        <button onclick="mudarAbaCardsModal('arquivados')" id="btnTabCardArq" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold hover:bg-amber-100 transition">Arquivados (Entregues)</button>
+      </div>
+      <div id="containerCardsHistorico" class="space-y-4"></div>
+    </div>
+  </section>
+
+  <!-- PÁGINA INTEIRA: ATIVIDADES RECENTES DO ADMIN -->
+  <section id="paginaHistoricoAcoes" class="hidden fade w-full space-y-6">
+    <div class="flex flex-wrap items-center justify-between gap-3 bg-white p-5 rounded-3xl border border-violet-100 shadow-md shadow-violet-100">
+      <div>
+        <h2 class="text-2xl font-bold text-amber-800 flex items-center gap-2">
+          <i data-lucide="activity" class="w-6 h-6 text-amber-600"></i> Atividades Recentes do Admin (Aiko & Gabs)
+        </h2>
+        <p class="text-xs text-slate-500">Registro completo de cadastros, edições e ações realizadas no painel.</p>
+      </div>
+      <button onclick="show('admin')" class="px-4 py-2.5 rounded-2xl bg-violet-100 text-violet-700 font-bold text-xs hover:bg-violet-200 transition flex items-center gap-1.5">
+        <i data-lucide="arrow-left" class="w-4 h-4"></i> Voltar para o Admin
+      </button>
+    </div>
+
+    <div class="bg-white rounded-3xl p-5 sm:p-6 border border-violet-100 shadow-sm">
+      <div id="containerHistoricoAcoes" class="space-y-3"></div>
+    </div>
+  </section>
+
+  <!-- PÁGINA INTEIRA: CONTROLE INTERNO AIKO & GABS -->
+  <section id="paginaControleInterno" class="hidden fade w-full space-y-6">
+    <div class="flex flex-wrap items-center justify-between gap-3 bg-white p-5 rounded-3xl border border-violet-100 shadow-md shadow-violet-100">
+      <div>
+        <h2 class="text-2xl font-bold text-purple-700 flex items-center gap-2">
+          <i data-lucide="calculator" class="w-6 h-6 text-purple-600"></i> Controle Interno & Lucro Real (Aiko & Gabs)
+        </h2>
+        <p class="text-xs text-slate-500">Selecione os cards comprados na seller, informe quanto pagou, quem pagou e anexe o comprovante para calcular o lucro real.</p>
+      </div>
+      <button onclick="show('admin')" class="px-4 py-2.5 rounded-2xl bg-violet-100 text-violet-700 font-bold text-xs hover:bg-violet-200 transition flex items-center gap-1.5">
+        <i data-lucide="arrow-left" class="w-4 h-4"></i> Voltar para o Admin
+      </button>
+    </div>
+
+    <!-- Resumo do Controle Interno -->
+    <div id="resumoControleInternoCard" class="grid grid-cols-1 sm:grid-cols-3 gap-3"></div>
+
+    <div class="grid lg:grid-cols-2 gap-6 items-start">
+      <!-- Formulário de lançamento de custos internos -->
+      <div class="bg-white p-5 sm:p-6 rounded-3xl border border-purple-100 shadow-sm space-y-4">
+        <h4 class="font-bold text-sm text-purple-800 uppercase tracking-wide flex items-center gap-1.5">
+          <i data-lucide="plus-circle" class="w-4 h-4"></i> Registrar Novo Custo / Compra na Seller
+        </h4>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="text-[11px] font-bold text-slate-600 block mb-1">Descrição / Nome da Seller *</label>
+            <input id="ciDescricao" placeholder="Ex: Seller @thai_cards ou Frete Lote" class="w-full px-3 py-2 rounded-xl bg-purple-50/40 border border-violet-200 text-xs">
+          </div>
+          <div>
+            <label class="text-[11px] font-bold text-slate-600 block mb-1">Valor Total Pago (R$) *</label>
+            <input id="ciValor" type="number" step="0.01" placeholder="0.00" class="w-full px-3 py-2 rounded-xl bg-purple-50/40 border border-violet-200 text-xs font-bold">
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="text-[11px] font-bold text-slate-600 block mb-1">Tipo de Operação</label>
+            <select id="ciTipo" class="w-full px-3 py-2 rounded-xl bg-purple-50/40 border border-violet-200 text-xs">
+              <option value="Compra de Card (Estoque)">Compra de Card (Seller)</option>
+              <option value="Frete Lote">Frete Lote</option>
+              <option value="Taxa Importação">Taxa Importação / Receita Federal</option>
+              <option value="Compra de Card Pessoal (Aiko)">Compra de Card Pessoal (Aiko)</option>
+              <option value="Compra de Card Pessoal (Gabs)">Compra de Card Pessoal (Gabs)</option>
+              <option value="Material / Embalagem">Material / Embalagem</option>
+              <option value="Outros">Outros</option>
+            </select>
+          </div>
+          <div>
+            <label class="text-[11px] font-bold text-slate-600 block mb-1">Caixa / Lote Vinculado</label>
+            <select id="ciCaixaSelect" class="w-full px-3 py-2 rounded-xl bg-purple-50/40 border border-violet-200 text-xs"></select>
+          </div>
+          <div>
+            <label class="text-[11px] font-bold text-slate-600 block mb-1">Quem Pagou *</label>
+            <select id="ciLancadoPor" class="w-full px-3 py-2 rounded-xl bg-purple-50/40 border border-violet-200 text-xs font-bold text-purple-700">
+              <option value="Aiko">Aiko</option>
+              <option value="Gabs">Gabs</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label class="text-[11px] font-bold text-purple-800 block mb-1.5">Selecionar Cards deste Comprovante (para calcular o lucro por card):</label>
+          <div id="containerCheckboxesCardsCI" class="space-y-2 max-h-64 overflow-y-auto pr-1 border border-violet-100 p-2.5 rounded-2xl bg-slate-50/70"></div>
+        </div>
+
+        <div>
+          <label class="text-[11px] font-bold text-slate-600 block mb-1">Foto do Comprovante / Pix (Obrigatório) *</label>
+          <input id="ciComprovanteInput" type="file" accept="image/*,.pdf" class="w-full px-3 py-2 rounded-xl bg-purple-50/40 border border-violet-200 text-xs">
+        </div>
+
+        <button onclick="salvarCustoInterno()" class="w-full py-3 rounded-2xl bg-purple-600 text-white font-bold text-xs hover:bg-purple-700 transition shadow-sm flex items-center justify-center gap-1.5">
+          <i data-lucide="check-circle" class="w-4 h-4"></i> Salvar Custo e Comprovante Interno
+        </button>
+      </div>
+
+      <!-- Galeria / Lista Visual de Comprovantes Internos -->
+      <div class="bg-white p-5 sm:p-6 rounded-3xl border border-purple-100 shadow-sm space-y-3">
+        <h4 class="font-bold text-sm text-purple-800 uppercase tracking-wide flex items-center gap-1.5">
+          <i data-lucide="receipt" class="w-4 h-4"></i> Comprovantes e Custos Registrados
+        </h4>
+        <div id="tabelaCustosInternos" class="space-y-3"></div>
+      </div>
+    </div>
+  </section>
+
 </main>
 
 <footer class="mt-6 text-center text-xs text-slate-400 py-3">
@@ -922,80 +1162,6 @@ function iniciarSincronizacaoRealtime() {
         Salvar Alterações
       </button>
     </div>
-  </div>
-</div>
-
-<!-- MODAL DE COMPROVANTES PENDENTES (ADMIN) -->
-<div id="modalComprovantesAdmin" class="fixed inset-0 bg-slate-900/70 backdrop-blur-sm hidden flex items-center justify-center p-4 z-50">
-  <div class="bg-white rounded-3xl max-w-2xl w-full p-6 shadow-2xl border border-violet-100 fade max-h-[90vh] overflow-y-auto">
-    <div class="flex items-center justify-between mb-4">
-      <h3 class="font-bold text-lg text-violet-700 flex items-center gap-2"><i data-lucide="receipt" class="w-5 h-5"></i> Comprovantes Pendentes</h3>
-      <button onclick="fecharModalComprovantesAdmin()" class="text-slate-400 hover:text-slate-600 font-bold text-xl">✕</button>
-    </div>
-    <div class="flex gap-2 mb-4 border-b border-violet-100 pb-2">
-      <button onclick="abrirModalComprovantesAdmin()" class="px-3 py-1.5 rounded-xl bg-sky-100 text-sky-700 text-xs font-bold">Pendentes</button>
-      <button onclick="abrirModalHistoricoAdmin()" class="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold hover:bg-violet-100">Histórico / Aprovados</button>
-      <button onclick="abrirModalArquivadosAdmin()" class="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold hover:bg-amber-100">Arquivados</button>
-    </div>
-    <div id="containerListaComprovantes" class="space-y-4"></div>
-  </div>
-</div>
-
-<!-- MODAL DE HISTÓRICO DE COMPROVANTES (ADMIN) -->
-<div id="modalHistoricoAdmin" class="fixed inset-0 bg-slate-900/70 backdrop-blur-sm hidden flex items-center justify-center p-4 z-50">
-  <div class="bg-white rounded-3xl max-w-2xl w-full p-6 shadow-2xl border border-violet-100 fade max-h-[90vh] overflow-y-auto">
-    <div class="flex items-center justify-between mb-4">
-      <h3 class="font-bold text-lg text-violet-700 flex items-center gap-2"><i data-lucide="history" class="w-5 h-5"></i> Histórico de Comprovantes</h3>
-      <button onclick="fecharModalHistoricoAdmin()" class="text-slate-400 hover:text-slate-600 font-bold text-xl">✕</button>
-    </div>
-    <div class="flex gap-2 mb-4 border-b border-violet-100 pb-2">
-      <button onclick="abrirModalComprovantesAdmin()" class="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold hover:bg-sky-100">Pendentes</button>
-      <button onclick="abrirModalHistoricoAdmin()" class="px-3 py-1.5 rounded-xl bg-violet-100 text-violet-700 text-xs font-bold">Histórico / Aprovados</button>
-      <button onclick="abrirModalArquivadosAdmin()" class="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold hover:bg-amber-100">Arquivados</button>
-    </div>
-    <div id="containerHistoricoComprovantes" class="space-y-4"></div>
-  </div>
-</div>
-
-<!-- MODAL DE ARQUIVADOS DE COMPROVANTES (ADMIN) -->
-<div id="modalArquivadosAdmin" class="fixed inset-0 bg-slate-900/70 backdrop-blur-sm hidden flex items-center justify-center p-4 z-50">
-  <div class="bg-white rounded-3xl max-w-2xl w-full p-6 shadow-2xl border border-violet-100 fade max-h-[90vh] overflow-y-auto">
-    <div class="flex items-center justify-between mb-4">
-      <h3 class="font-bold text-lg text-violet-700 flex items-center gap-2"><i data-lucide="archive" class="w-5 h-5"></i> Comprovantes Arquivados</h3>
-      <button onclick="fecharModalArquivadosAdmin()" class="text-slate-400 hover:text-slate-600 font-bold text-xl">✕</button>
-    </div>
-    <div class="flex gap-2 mb-4 border-b border-violet-100 pb-2">
-      <button onclick="abrirModalComprovantesAdmin()" class="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold hover:bg-sky-100">Pendentes</button>
-      <button onclick="abrirModalHistoricoAdmin()" class="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold hover:bg-violet-100">Histórico / Aprovados</button>
-      <button onclick="abrirModalArquivadosAdmin()" class="px-3 py-1.5 rounded-xl bg-amber-100 text-amber-700 text-xs font-bold">Arquivados</button>
-    </div>
-    <div id="containerArquivadosComprovantes" class="space-y-4"></div>
-  </div>
-</div>
-
-<!-- MODAL DE HISTÓRICO DE CARDS (ADMIN) -->
-<div id="modalCardsHistoricoAdmin" class="fixed inset-0 bg-slate-900/70 backdrop-blur-sm hidden flex items-center justify-center p-4 z-50">
-  <div class="bg-white rounded-3xl max-w-2xl w-full p-6 shadow-2xl border border-violet-100 fade max-h-[90vh] overflow-y-auto">
-    <div class="flex items-center justify-between mb-4">
-      <h3 class="font-bold text-lg text-violet-700 flex items-center gap-2"><i data-lucide="package-check" class="w-5 h-5"></i> Histórico & Arquivo de Photocards</h3>
-      <button onclick="fecharModalCardsHistoricoAdmin()" class="text-slate-400 hover:text-slate-600 font-bold text-xl">✕</button>
-    </div>
-    <div class="flex gap-2 mb-4 border-b border-violet-100 pb-2">
-      <button onclick="mudarAbaCardsModal('historico')" id="btnTabCardHist" class="px-3 py-1.5 rounded-xl bg-violet-100 text-violet-700 text-xs font-bold">Histórico (Chegados)</button>
-      <button onclick="mudarAbaCardsModal('arquivados')" id="btnTabCardArq" class="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold hover:bg-amber-100">Arquivados (Entregues)</button>
-    </div>
-    <div id="containerCardsHistorico" class="space-y-4"></div>
-  </div>
-</div>
-
-<!-- MODAL DE HISTÓRICO DE AÇÕES DO ADMIN -->
-<div id="modalHistoricoAcoes" class="fixed inset-0 bg-slate-900/70 backdrop-blur-sm hidden flex items-center justify-center p-4 z-50">
-  <div class="bg-white rounded-3xl max-w-2xl w-full p-6 shadow-2xl border border-violet-100 fade max-h-[90vh] overflow-y-auto">
-    <div class="flex items-center justify-between mb-4">
-      <h3 class="font-bold text-lg text-violet-700 flex items-center gap-2"><i data-lucide="activity" class="w-5 h-5"></i> Atividades Recentes do Admin (Aiko & Gabs)</h3>
-      <button onclick="fecharModalHistoricoAcoes()" class="text-slate-400 hover:text-slate-600 font-bold text-xl">✕</button>
-    </div>
-    <div id="containerHistoricoAcoes" class="space-y-3"></div>
   </div>
 </div>
 
@@ -1647,17 +1813,43 @@ async function excluirCliente(key) {
   }
 }
 
-function abrirModalComprovantesAdmin() { renderizarListaComprovantesAdmin(); $("modalComprovantesAdmin").classList.remove("hidden"); }
-function fecharModalComprovantesAdmin() { $("modalComprovantesAdmin").classList.add("hidden"); }
+function mudarAbaComprovantesAdmin(aba) {
+  if ($("tabCompPendentes")) $("tabCompPendentes").classList.toggle("hidden", aba !== 'pendentes');
+  if ($("tabCompHistorico")) $("tabCompHistorico").classList.toggle("hidden", aba !== 'historico');
+  if ($("tabCompArquivados")) $("tabCompArquivados").classList.toggle("hidden", aba !== 'arquivados');
 
-function abrirModalHistoricoAdmin() { renderizarHistoricoComprovantesAdmin(); $("modalHistoricoAdmin").classList.remove("hidden"); }
-function fecharModalHistoricoAdmin() { $("modalHistoricoAdmin").classList.add("hidden"); }
+  if ($("btnAbaCompPendentes")) $("btnAbaCompPendentes").className = aba === 'pendentes' ? "px-4 py-2 rounded-xl bg-sky-100 text-sky-700 text-xs font-bold transition" : "px-4 py-2 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold hover:bg-sky-100 transition";
+  if ($("btnAbaCompHistorico")) $("btnAbaCompHistorico").className = aba === 'historico' ? "px-4 py-2 rounded-xl bg-violet-100 text-violet-700 text-xs font-bold transition" : "px-4 py-2 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold hover:bg-violet-100 transition";
+  if ($("btnAbaCompArquivados")) $("btnAbaCompArquivados").className = aba === 'arquivados' ? "px-4 py-2 rounded-xl bg-amber-100 text-amber-700 text-xs font-bold transition" : "px-4 py-2 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold hover:bg-amber-100 transition";
 
-function abrirModalArquivadosAdmin() { renderizarArquivadosComprovantesAdmin(); $("modalArquivadosAdmin").classList.remove("hidden"); }
-function fecharModalArquivadosAdmin() { $("modalArquivadosAdmin").classList.add("hidden"); }
+  if (aba === 'pendentes') renderizarListaComprovantesAdmin();
+  if (aba === 'historico') renderizarHistoricoComprovantesAdmin();
+  if (aba === 'arquivados') renderizarArquivadosComprovantesAdmin();
+}
 
-function abrirModalCardsHistoricoAdmin() { renderizarCardsHistoricoAdmin(); $("modalCardsHistoricoAdmin").classList.remove("hidden"); }
-function fecharModalCardsHistoricoAdmin() { $("modalCardsHistoricoAdmin").classList.add("hidden"); }
+function abrirModalComprovantesAdmin() {
+  show("paginaComprovantesAdmin");
+  mudarAbaComprovantesAdmin('pendentes');
+}
+function fecharModalComprovantesAdmin() { show("admin"); }
+
+function abrirModalHistoricoAdmin() {
+  show("paginaComprovantesAdmin");
+  mudarAbaComprovantesAdmin('historico');
+}
+function fecharModalHistoricoAdmin() { show("admin"); }
+
+function abrirModalArquivadosAdmin() {
+  show("paginaComprovantesAdmin");
+  mudarAbaComprovantesAdmin('arquivados');
+}
+function fecharModalArquivadosAdmin() { show("admin"); }
+
+function abrirModalCardsHistoricoAdmin() {
+  show("paginaCardsHistoricoAdmin");
+  renderizarCardsHistoricoAdmin();
+}
+function fecharModalCardsHistoricoAdmin() { show("admin"); }
 
 function mudarAbaCardsModal(aba) {
   abaCardModalAtual = aba;
@@ -1738,11 +1930,11 @@ function renderizarCardsHistoricoAdmin() {
 }
 
 function abrirModalHistoricoAcoes() {
+  show("paginaHistoricoAcoes");
   renderizarHistoricoAcoesAdmin();
-  $("modalHistoricoAcoes").classList.remove("hidden");
 }
 function fecharModalHistoricoAcoes() {
-  $("modalHistoricoAcoes").classList.add("hidden");
+  show("admin");
 }
 
 function renderizarHistoricoAcoesAdmin() {
@@ -2300,6 +2492,10 @@ function renderTabelaAdmin() {
                       </button>
                     </td>
                     <td class="py-3 px-2 text-right space-x-1">
+                      <div class="inline-flex items-center gap-1 mr-1 align-middle" title="Status das Proofs: Seller / Warehouse / Brasil">
+                        ${renderMiniBadgesProofAdmin(pc)}
+                      </div>
+                      <button onclick="abrirPaginaProofs('${pc.id}')" class="px-2.5 py-1 rounded-lg bg-pink-100 text-pink-700 text-xs font-bold hover:bg-pink-200 transition" title="Gerenciar Proofs deste card">📸 Proofs</button>
                       <button onclick="abrirModalEditar('${pc.id}')" class="px-2.5 py-1 rounded-lg bg-violet-100 text-violet-600 text-xs font-bold hover:bg-violet-200 transition">Editar</button>
                       <button onclick="moverCardParaHistorico('${pc.id}')" class="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-700 text-xs font-bold hover:bg-emerald-200 transition" title="Marcar como chegado/histórico">Chegou</button>
                       <button onclick="excluirPC('${pc.id}')" class="text-rose-400 hover:text-rose-600 font-bold p-1" title="Excluir item">✕</button>
@@ -2667,6 +2863,8 @@ function renderizarConteudoCliente() {
                   </div>
                   ${statusEnvioBadge}
                   ${rastreioHtml}
+                  ${renderProofsJoinerHtml(p, true)}
+                  ${renderProofsJoinerHtml(p)}
                   ${botaoChegouCliente}
                   <div class="mt-3 pt-2 border-t border-violet-100 text-base font-extrabold text-violet-600">Total: ${brl(totalItem)}</div>
                 </div>
@@ -2806,11 +3004,7 @@ async function removerCaixaPersonalizada(idx) {
 }
 
 // --- CONTROLE INTERNO AIKO & GABS ---
-function abrirModalControleInterno() {
-  renderizarControleInterno();
-  $('modalControleInterno').classList.remove('hidden');
-}
-function fecharModalControleInterno() { $('modalControleInterno').classList.add('hidden'); }
+
 
 function isCardPessoal(item) {
   if (!item) return null;
@@ -2876,14 +3070,14 @@ async function editarPrecosCustoInterno(id) {
 }
 
 function abrirModalControleInterno() {
-  if ($('modalControleInterno')) $('modalControleInterno').classList.remove('hidden');
+  show("paginaControleInterno");
   renderizarCheckboxesCardsCI();
   renderizarControleInterno();
   if (window.lucide) safeLucide();
 }
 
 function fecharModalControleInterno() {
-  if ($('modalControleInterno')) $('modalControleInterno').classList.add('hidden');
+  show("admin");
 }
 
 function renderizarCheckboxesCardsCI() {
@@ -3915,7 +4109,7 @@ function exportarCSV() {
 }
 
 function show(id) {
-  ["home", "vitrine", "admin", "joiner", "paginaClientes", "paginaCatalogo"].forEach(s => {
+  ["home", "vitrine", "admin", "joiner", "paginaClientes", "paginaCatalogo", "paginaProofs", "paginaComprovantesAdmin", "paginaCardsHistoricoAdmin", "paginaHistoricoAcoes", "paginaControleInterno"].forEach(s => {
     if ($(s)) $(s).classList.toggle("hidden", s !== id);
   });
   window.scrollTo({ top: 0, behavior: "smooth" });
@@ -3999,6 +4193,15 @@ if (typeof window !== 'undefined') {
   if (typeof renderResumoFinanceiro === 'function') window.renderResumoFinanceiro = renderResumoFinanceiro;
   if (typeof renderizarControleInterno === 'function') window.renderizarControleInterno = renderizarControleInterno;
   if (typeof abrirModalControleInterno === 'function') window.abrirModalControleInterno = abrirModalControleInterno;
+  if (typeof mudarAbaComprovantesAdmin === 'function') window.mudarAbaComprovantesAdmin = mudarAbaComprovantesAdmin;
+  if (typeof abrirModalComprovantesAdmin === 'function') window.abrirModalComprovantesAdmin = abrirModalComprovantesAdmin;
+  if (typeof fecharModalComprovantesAdmin === 'function') window.fecharModalComprovantesAdmin = fecharModalComprovantesAdmin;
+  if (typeof abrirModalHistoricoAdmin === 'function') window.abrirModalHistoricoAdmin = abrirModalHistoricoAdmin;
+  if (typeof abrirModalArquivadosAdmin === 'function') window.abrirModalArquivadosAdmin = abrirModalArquivadosAdmin;
+  if (typeof abrirModalCardsHistoricoAdmin === 'function') window.abrirModalCardsHistoricoAdmin = abrirModalCardsHistoricoAdmin;
+  if (typeof fecharModalCardsHistoricoAdmin === 'function') window.fecharModalCardsHistoricoAdmin = fecharModalCardsHistoricoAdmin;
+  if (typeof abrirModalHistoricoAcoes === 'function') window.abrirModalHistoricoAcoes = abrirModalHistoricoAcoes;
+  if (typeof fecharModalHistoricoAcoes === 'function') window.fecharModalHistoricoAcoes = fecharModalHistoricoAcoes;
   if (typeof fecharModalControleInterno === 'function') window.fecharModalControleInterno = fecharModalControleInterno;
   if (typeof salvarCustoInterno === 'function') window.salvarCustoInterno = salvarCustoInterno;
   if (typeof renderizarCheckboxesCardsCI === 'function') window.renderizarCheckboxesCardsCI = renderizarCheckboxesCardsCI;
@@ -4027,17 +4230,514 @@ if (typeof window !== 'undefined') {
   if (typeof salvarNovoClienteModal === 'function') window.salvarNovoClienteModal = salvarNovoClienteModal;
 
 
+
+// =====================================================
+// 📸 SISTEMA DE PROOFS (3 ETAPAS: SELLER / WAREHOUSE / BRASIL)
+// =====================================================
+let filtroEtapaProofAtual = "todos";
+let filtroCardIdEspecificoProof = "";
+let selecionadosProofIds = new Set();
+
+const ETAPAS_PROOF = [
+  { key: "proofSeller", titulo: "1ª Proof · Seller", sub: "Tailândia", cor: "amber" },
+  { key: "proofWarehouse", titulo: "2ª Proof · Warehouse", sub: "Chegou na WH", cor: "sky" },
+  { key: "proofBrasil", titulo: "3ª Proof · Brasil", sub: "Aiko & Gabs", cor: "emerald" }
+];
+
+function getProofObj(pc, key) {
+  if (!pc || !pc[key]) return { status: "pendente", foto: "", motivo: "" };
+  return pc[key];
+}
+
+function renderMiniBadgesProofAdmin(pc) {
+  const letras = [
+    { key: "proofSeller", letra: "S", nome: "1. Seller" },
+    { key: "proofWarehouse", letra: "W", nome: "2. Warehouse" },
+    { key: "proofBrasil", letra: "B", nome: "3. Brasil" }
+  ];
+  return letras.map(l => {
+    const p = getProofObj(pc, l.key);
+    if (p.status === "ok" && p.foto) {
+      return `<span class="w-5 h-5 rounded-md bg-emerald-100 text-emerald-700 border border-emerald-300 text-[10px] font-extrabold inline-flex items-center justify-center" title="${l.nome}: Foto enviada">${l.letra}</span>`;
+    }
+    if (p.status === "nao_teve") {
+      return `<span class="w-5 h-5 rounded-md bg-amber-100 text-amber-700 border border-amber-300 text-[10px] font-extrabold inline-flex items-center justify-center" title="${l.nome}: Não teve (${esc(p.motivo || 'Sem foto')})">${l.letra}</span>`;
+    }
+    return `<span class="w-5 h-5 rounded-md bg-slate-100 text-slate-400 border border-dashed border-slate-300 text-[10px] font-bold inline-flex items-center justify-center" title="${l.nome}: Pendente">${l.letra}</span>`;
+  }).join("");
+}
+
+function renderProofsJoinerHtml(pc, compacto = false) {
+  const etapas = [
+    { key: "proofSeller", nome: "1. Seller 🇹🇭" },
+    { key: "proofWarehouse", nome: "2. Warehouse 📦" },
+    { key: "proofBrasil", nome: "3. Brasil 🇧🇷" }
+  ];
+  const temAlguma = etapas.some(e => {
+    const o = getProofObj(pc, e.key);
+    return o.status === "ok" || o.status === "nao_teve";
+  });
+
+  let itensHtml = etapas.map(e => {
+    const o = getProofObj(pc, e.key);
+    if (o.status === "ok" && o.foto) {
+      return `
+        <button type="button" onclick="abrirZoom('${esc(o.foto)}')" class="flex items-center justify-between gap-1.5 px-2 py-1 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 text-[11px] font-bold transition w-full">
+          <span>${e.nome}</span>
+          <span class="underline flex items-center gap-1">📸 Ver</span>
+        </button>`;
+    }
+    if (o.status === "nao_teve") {
+      return `
+        <div class="flex items-center justify-between gap-1.5 px-2 py-1 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 text-[11px] font-bold w-full" title="${esc(o.motivo || 'Não teve foto nesta etapa')}">
+          <span>${e.nome}</span>
+          <span class="text-[10px]">🚫 Não teve</span>
+        </div>`;
+    }
+    return `
+      <div class="flex items-center justify-between gap-1.5 px-2 py-1 rounded-xl bg-slate-50 border border-slate-200 text-slate-400 text-[11px] font-semibold w-full">
+        <span>${e.nome}</span>
+        <span class="text-[10px]">⏳ Aguardando</span>
+      </div>`;
+  }).join("");
+
+  if (compacto) {
+    return `
+      <div class="mt-2 pt-2 border-t border-dashed border-violet-100">
+        <span class="text-[10px] font-bold text-pink-600 uppercase tracking-wide block mb-1">📸 Proofs do Card:</span>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5">${itensHtml}</div>
+      </div>`;
+  }
+
+  return `
+    <div class="mt-2 pt-2 border-t border-dashed border-violet-100 space-y-1">
+      <div class="flex items-center justify-between">
+        <span class="text-[10px] font-bold text-pink-600 uppercase tracking-wide">📸 Proofs do Card</span>
+        ${temAlguma ? '<span class="text-[9px] text-emerald-600 font-bold">Clique para ampliar</span>' : ''}
+      </div>
+      <div class="space-y-1">${itensHtml}</div>
+    </div>`;
+}
+
+function comprimirImagemProof(file, maxW = 900, quality = 0.78) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const img = new Image();
+      img.onload = () => {
+        let w = img.width;
+        let h = img.height;
+        if (w > maxW) {
+          h = Math.round(h * (maxW / w));
+          w = maxW;
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL("image/jpeg", quality));
+      };
+      img.onerror = () => resolve(e.target.result);
+      img.src = e.target.result;
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+function abrirPaginaProofs(cardIdEspecifico = "") {
+  filtroCardIdEspecificoProof = cardIdEspecifico || "";
+  filtroEtapaProofAtual = "todos";
+  selecionadosProofIds.clear();
+
+  let caixaSel = $("filtroCaixaProofs");
+  if (caixaSel) {
+    caixaSel.innerHTML = '<option value="">Todas as Caixas</option>' + CAIXAS_PERSONALIZADAS.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+  }
+
+  let inputBusca = $("inputBuscaProofs");
+  if (inputBusca) {
+    if (cardIdEspecifico) {
+      let card = ESTOQUE_GERAL.find(x => x.id === cardIdEspecifico);
+      inputBusca.value = card ? card.nome : "";
+    } else {
+      inputBusca.value = "";
+    }
+  }
+
+  show("paginaProofs");
+  atualizarBotoesFiltroProof();
+  renderizarPaginaProofs();
+}
+
+function fecharPaginaProofs() {
+  filtroCardIdEspecificoProof = "";
+  show("admin");
+}
+
+function limparFiltroCardProofs() {
+  filtroCardIdEspecificoProof = "";
+  if ($("inputBuscaProofs")) $("inputBuscaProofs").value = "";
+  renderizarPaginaProofs();
+}
+
+function mudarFiltroEtapaProof(filtro) {
+  filtroEtapaProofAtual = filtro;
+  filtroCardIdEspecificoProof = "";
+  atualizarBotoesFiltroProof();
+  renderizarPaginaProofs();
+}
+
+function atualizarBotoesFiltroProof() {
+  document.querySelectorAll(".btn-fproof").forEach(btn => {
+    const f = btn.getAttribute("data-fproof");
+    if (f === filtroEtapaProofAtual) {
+      btn.className = "btn-fproof px-3 py-1.5 rounded-xl text-xs font-bold bg-pink-600 text-white shadow-sm";
+    } else if (f === "nao_teve") {
+      btn.className = "btn-fproof px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-50 text-amber-700 hover:bg-amber-100";
+    } else if (f === "completos") {
+      btn.className = "btn-fproof px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-700 hover:bg-emerald-100";
+    } else {
+      btn.className = "btn-fproof px-3 py-1.5 rounded-xl text-xs font-bold bg-violet-50 text-violet-700 hover:bg-violet-100";
+    }
+  });
+}
+
+function toggleSelecionadoProof(id, checked) {
+  if (checked) selecionadosProofIds.add(id);
+  else selecionadosProofIds.delete(id);
+  atualizarContadorSelecionadosProof();
+}
+
+function atualizarContadorSelecionadosProof() {
+  const el = $("contadorSelecionadosProof");
+  if (el) {
+    const n = selecionadosProofIds.size;
+    el.textContent = n === 1 ? "1 selecionado" : `${n} selecionados`;
+  }
+}
+
+function selecionarTodosProofsVisiveis(marcar) {
+  document.querySelectorAll(".check-card-proof").forEach(cb => {
+    cb.checked = marcar;
+    if (marcar) selecionadosProofIds.add(cb.value);
+    else selecionadosProofIds.delete(cb.value);
+  });
+  atualizarContadorSelecionadosProof();
+}
+
+async function salvarProofNoCard(cardId, etapaKey, novoObj) {
+  const pc = ESTOQUE_GERAL.find(x => x.id === cardId);
+  if (!pc) return;
+  pc[etapaKey] = novoObj;
+  if (window.db) {
+    await window.setDoc(window.doc(window.db, "estoque", cardId), pc);
+  }
+}
+
+async function uploadProofIndividual(cardId, etapaKey, input) {
+  if (!input || !input.files || !input.files[0]) return;
+  try {
+    const fotoComprimida = await comprimirImagemProof(input.files[0]);
+    await salvarProofNoCard(cardId, etapaKey, {
+      status: "ok",
+      foto: fotoComprimida,
+      motivo: "",
+      data: Date.now()
+    });
+    if (window.db && typeof registrarAcaoAdmin === "function") {
+      const pc = ESTOQUE_GERAL.find(x => x.id === cardId);
+      await registrarAcaoAdmin(`Enviou ${etapaKey} para "${pc ? pc.nome : cardId}"`);
+    }
+    renderizarPaginaProofs();
+    renderTabelaAdmin();
+  } catch (err) {
+    alert("Erro ao processar a foto da proof: " + err.message);
+  } finally {
+    input.value = "";
+  }
+}
+
+async function marcarProofNaoTeve(cardId, etapaKey) {
+  const sugestao = etapaKey === "proofSeller"
+    ? "Seller esqueceu / não enviou"
+    : etapaKey === "proofWarehouse"
+      ? "Warehouse não tirou foto"
+      : "Sem foto nesta etapa";
+  const motivo = prompt(`Motivo para marcar como "Não teve" (pode deixar o padrão ou editar):`, sugestao);
+  if (motivo === null) return;
+  await salvarProofNoCard(cardId, etapaKey, {
+    status: "nao_teve",
+    foto: "",
+    motivo: motivo.trim() || "Não teve",
+    data: Date.now()
+  });
+  if (window.db && typeof registrarAcaoAdmin === "function") {
+    const pc = ESTOQUE_GERAL.find(x => x.id === cardId);
+    await registrarAcaoAdmin(`Marcou ${etapaKey} como "Não teve" em "${pc ? pc.nome : cardId}"`);
+  }
+  renderizarPaginaProofs();
+  renderTabelaAdmin();
+}
+
+async function limparProofIndividual(cardId, etapaKey) {
+  if (!confirm("Deseja remover/resetar esta proof para pendente?")) return;
+  await salvarProofNoCard(cardId, etapaKey, {
+    status: "pendente",
+    foto: "",
+    motivo: "",
+    data: Date.now()
+  });
+  renderizarPaginaProofs();
+  renderTabelaAdmin();
+}
+
+async function aplicarProofLoteFoto(input) {
+  if (!input || !input.files || !input.files[0]) return;
+  const ids = Array.from(selecionadosProofIds);
+  if (ids.length === 0) {
+    input.value = "";
+    return alert("Marque pelo menos um card nos checkboxes abaixo primeiro!");
+  }
+  const etapaKey = $("batchEtapaProof") ? $("batchEtapaProof").value : "proofSeller";
+  try {
+    const fotoComprimida = await comprimirImagemProof(input.files[0]);
+    for (const id of ids) {
+      await salvarProofNoCard(id, etapaKey, {
+        status: "ok",
+        foto: fotoComprimida,
+        motivo: "",
+        data: Date.now()
+      });
+    }
+    if (window.db && typeof registrarAcaoAdmin === "function") {
+      await registrarAcaoAdmin(`Enviou ${etapaKey} em lote para ${ids.length} card(s)`);
+    }
+    selecionadosProofIds.clear();
+    atualizarContadorSelecionadosProof();
+    renderizarPaginaProofs();
+    renderTabelaAdmin();
+    alert(`📸 Proof aplicada em ${ids.length} card(s) com sucesso!`);
+  } catch (err) {
+    alert("Erro ao aplicar proof em lote: " + err.message);
+  } finally {
+    input.value = "";
+  }
+}
+
+async function aplicarProofLoteNaoTeve() {
+  const ids = Array.from(selecionadosProofIds);
+  if (ids.length === 0) {
+    return alert("Marque pelo menos um card nos checkboxes abaixo primeiro!");
+  }
+  const etapaKey = $("batchEtapaProof") ? $("batchEtapaProof").value : "proofSeller";
+  const sugestao = etapaKey === "proofSeller"
+    ? "Seller esqueceu / não enviou"
+    : etapaKey === "proofWarehouse"
+      ? "Warehouse não tirou foto"
+      : "Sem foto nesta etapa";
+  const motivo = prompt(`Marcar ${ids.length} card(s) como "Não teve" em ${etapaKey}. Motivo:`, sugestao);
+  if (motivo === null) return;
+
+  for (const id of ids) {
+    await salvarProofNoCard(id, etapaKey, {
+      status: "nao_teve",
+      foto: "",
+      motivo: motivo.trim() || "Não teve",
+      data: Date.now()
+    });
+  }
+  if (window.db && typeof registrarAcaoAdmin === "function") {
+    await registrarAcaoAdmin(`Marcou ${etapaKey} como "Não teve" em lote para ${ids.length} card(s)`);
+  }
+  selecionadosProofIds.clear();
+  atualizarContadorSelecionadosProof();
+  renderizarPaginaProofs();
+  renderTabelaAdmin();
+  alert(`🚫 ${ids.length} card(s) marcados como "Não teve"!`);
+}
+
+function renderizarPaginaProofs() {
+  const resumoEl = $("resumoProofsCards");
+  const listaEl = $("listaCardsProofs");
+  if (!listaEl) return;
+
+  let total = ESTOQUE_GERAL.length;
+  let faltaSeller = 0, faltaWh = 0, faltaBr = 0, completos = 0;
+  ESTOQUE_GERAL.forEach(pc => {
+    const s = getProofObj(pc, "proofSeller").status;
+    const w = getProofObj(pc, "proofWarehouse").status;
+    const b = getProofObj(pc, "proofBrasil").status;
+    if (s === "pendente") faltaSeller++;
+    if (w === "pendente") faltaWh++;
+    if (b === "pendente") faltaBr++;
+    if (s !== "pendente" && w !== "pendente" && b !== "pendente") completos++;
+  });
+
+  if (resumoEl) {
+    resumoEl.innerHTML = `
+      <div class="bg-white p-3 rounded-2xl border border-violet-100 shadow-sm">
+        <span class="text-[10px] font-bold text-slate-400 uppercase block">Total de Cards</span>
+        <span class="text-lg font-extrabold text-violet-700">${total}</span>
+      </div>
+      <div class="bg-amber-50 p-3 rounded-2xl border border-amber-100">
+        <span class="text-[10px] font-bold text-amber-600 uppercase block">Falta Seller 🇹🇭</span>
+        <span class="text-lg font-extrabold text-amber-700">${faltaSeller}</span>
+      </div>
+      <div class="bg-sky-50 p-3 rounded-2xl border border-sky-100">
+        <span class="text-[10px] font-bold text-sky-600 uppercase block">Falta Warehouse 📦</span>
+        <span class="text-lg font-extrabold text-sky-700">${faltaWh}</span>
+      </div>
+      <div class="bg-pink-50 p-3 rounded-2xl border border-pink-100">
+        <span class="text-[10px] font-bold text-pink-600 uppercase block">Falta Brasil 🇧🇷</span>
+        <span class="text-lg font-extrabold text-pink-700">${faltaBr}</span>
+      </div>
+      <div class="bg-emerald-50 p-3 rounded-2xl border border-emerald-100">
+        <span class="text-[10px] font-bold text-emerald-600 uppercase block">3/3 Resolvidos ✅</span>
+        <span class="text-lg font-extrabold text-emerald-700">${completos}</span>
+      </div>`;
+  }
+
+  const termo = ($("inputBuscaProofs") ? $("inputBuscaProofs").value : "").toLowerCase().trim();
+  const caixaFiltro = $("filtroCaixaProofs") ? $("filtroCaixaProofs").value : "";
+  if ($("btnLimparBuscaProofs")) {
+    $("btnLimparBuscaProofs").classList.toggle("hidden", !termo && !filtroCardIdEspecificoProof);
+  }
+
+  let filtrados = ESTOQUE_GERAL.filter(pc => {
+    if (filtroCardIdEspecificoProof && pc.id === filtroCardIdEspecificoProof) return true;
+    if (caixaFiltro && (pc.local || "") !== caixaFiltro) return false;
+    if (termo) {
+      const dono = getDonoCard(pc).toLowerCase();
+      const full = `${pc.nome || ""} ${pc.local || ""} ${dono}`.toLowerCase();
+      if (!full.includes(termo)) return false;
+    }
+    const s = getProofObj(pc, "proofSeller").status;
+    const w = getProofObj(pc, "proofWarehouse").status;
+    const b = getProofObj(pc, "proofBrasil").status;
+    if (filtroEtapaProofAtual === "falta_seller" && s !== "pendente") return false;
+    if (filtroEtapaProofAtual === "falta_warehouse" && w !== "pendente") return false;
+    if (filtroEtapaProofAtual === "falta_brasil" && b !== "pendente") return false;
+    if (filtroEtapaProofAtual === "nao_teve" && s !== "nao_teve" && w !== "nao_teve" && b !== "nao_teve") return false;
+    if (filtroEtapaProofAtual === "completos" && (s === "pendente" || w === "pendente" || b === "pendente")) return false;
+    return true;
+  });
+
+  if (!filtrados.length) {
+    listaEl.innerHTML = `<div class="bg-white rounded-3xl p-8 text-center text-xs text-slate-400 border border-violet-100">Nenhum card encontrado para esses filtros de Proof.</div>`;
+    return;
+  }
+
+  listaEl.innerHTML = filtrados.map(pc => {
+    const checked = selecionadosProofIds.has(pc.id) ? "checked" : "";
+    const dono = getDonoCard(pc);
+
+    const blocosEtapas = ETAPAS_PROOF.map(et => {
+      const obj = getProofObj(pc, et.key);
+      if (obj.status === "ok" && obj.foto) {
+        return `
+          <div class="p-2.5 rounded-2xl bg-emerald-50/70 border border-emerald-200 flex flex-col justify-between gap-2">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-extrabold text-emerald-800">${et.titulo}</span>
+              <span class="text-[10px] font-bold text-emerald-600">✅ OK</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <img src="${esc(obj.foto)}" onclick="abrirZoom('${esc(obj.foto)}')" class="w-12 h-14 object-cover rounded-xl border border-emerald-200 cursor-pointer zoomable shrink-0 shadow-sm">
+              <div class="flex flex-col gap-1 flex-1">
+                <label class="px-2 py-1 rounded-lg bg-white hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] font-bold text-center cursor-pointer transition">
+                  Trocar Foto
+                  <input type="file" accept="image/*" onchange="uploadProofIndividual('${pc.id}', '${et.key}', this)" class="hidden">
+                </label>
+                <button type="button" onclick="limparProofIndividual('${pc.id}', '${et.key}')" class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-[10px] font-bold transition">Remover</button>
+              </div>
+            </div>
+          </div>`;
+      }
+      if (obj.status === "nao_teve") {
+        return `
+          <div class="p-2.5 rounded-2xl bg-amber-50/70 border border-amber-200 flex flex-col justify-between gap-2">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-extrabold text-amber-800">${et.titulo}</span>
+              <span class="text-[10px] font-bold text-amber-700">🚫 Não teve</span>
+            </div>
+            <p class="text-[10px] text-amber-800 bg-white/80 p-1.5 rounded-lg border border-amber-100 line-clamp-2">${esc(obj.motivo || 'Sem foto')}</p>
+            <div class="flex gap-1">
+              <label class="flex-1 px-2 py-1 rounded-lg bg-white hover:bg-pink-50 text-pink-700 border border-pink-200 text-[10px] font-bold text-center cursor-pointer transition">
+                📷 Subir Foto
+                <input type="file" accept="image/*" onchange="uploadProofIndividual('${pc.id}', '${et.key}', this)" class="hidden">
+              </label>
+              <button type="button" onclick="limparProofIndividual('${pc.id}', '${et.key}')" class="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-500 border border-slate-200 text-[10px] font-bold transition">Desfazer</button>
+            </div>
+          </div>`;
+      }
+      return `
+        <div class="p-2.5 rounded-2xl bg-slate-50/80 border border-dashed border-slate-300 flex flex-col justify-between gap-2">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] font-extrabold text-slate-700">${et.titulo}</span>
+            <span class="text-[10px] font-bold text-slate-400">⏳ Pendente</span>
+          </div>
+          <span class="text-[10px] text-slate-400">${et.sub}</span>
+          <div class="flex flex-col gap-1">
+            <label class="w-full px-2 py-1.5 rounded-xl bg-pink-600 hover:bg-pink-700 text-white text-[10px] font-bold text-center cursor-pointer transition shadow-sm">
+              📷 Enviar Foto
+              <input type="file" accept="image/*" onchange="uploadProofIndividual('${pc.id}', '${et.key}', this)" class="hidden">
+            </label>
+            <button type="button" onclick="marcarProofNaoTeve('${pc.id}', '${et.key}')" class="w-full px-2 py-1 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-800 text-[10px] font-bold transition">
+              🚫 Não teve
+            </button>
+          </div>
+        </div>`;
+    }).join("");
+
+    return `
+      <div class="bg-white p-4 rounded-3xl border border-violet-100 shadow-sm flex flex-col lg:flex-row gap-4 items-stretch">
+        <div class="flex items-center gap-3 lg:w-72 shrink-0">
+          <input type="checkbox" value="${pc.id}" ${checked} onchange="toggleSelecionadoProof('${pc.id}', this.checked)" class="check-card-proof accent-pink-600 w-4 h-4 shrink-0 cursor-pointer">
+          <div class="w-14 h-18 rounded-2xl overflow-hidden bg-violet-50 border border-violet-100 shrink-0">
+            ${pc.foto ? `<img src="${esc(pc.foto)}" onclick="abrirZoom('${esc(pc.foto)}')" class="w-full h-full object-cover zoomable">` : `<div class="w-full h-full flex items-center justify-center text-xl">🎴</div>`}
+          </div>
+          <div class="min-w-0 flex-1">
+            <h4 class="font-bold text-xs text-slate-800 leading-snug line-clamp-2">${esc(pc.nome)}</h4>
+            <span class="inline-block mt-1 px-2 py-0.5 rounded-full bg-violet-100 text-violet-700 text-[10px] font-bold">${esc(dono)}</span>
+            <span class="block text-[10px] text-slate-400 mt-0.5 truncate">📦 ${esc(pc.local || 'Geral')}</span>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 flex-1">
+          ${blocosEtapas}
+        </div>
+      </div>`;
+  }).join("");
+
+  atualizarContadorSelecionadosProof();
+  if (window.lucide) safeLucide();
+}
+
+
+if (typeof window !== 'undefined') {
+  window.abrirPaginaProofs = abrirPaginaProofs;
+  window.fecharPaginaProofs = fecharPaginaProofs;
+  window.limparFiltroCardProofs = limparFiltroCardProofs;
+  window.mudarFiltroEtapaProof = mudarFiltroEtapaProof;
+  window.toggleSelecionadoProof = toggleSelecionadoProof;
+  window.selecionarTodosProofsVisiveis = selecionarTodosProofsVisiveis;
+  window.uploadProofIndividual = uploadProofIndividual;
+  window.marcarProofNaoTeve = marcarProofNaoTeve;
+  window.limparProofIndividual = limparProofIndividual;
+  window.aplicarProofLoteFoto = aplicarProofLoteFoto;
+  window.aplicarProofLoteNaoTeve = aplicarProofLoteNaoTeve;
+  window.renderizarPaginaProofs = renderizarPaginaProofs;
+  window.renderProofsJoinerHtml = renderProofsJoinerHtml;
+  window.renderMiniBadgesProofAdmin = renderMiniBadgesProofAdmin;
+}
+
 document.addEventListener("keydown", function(e) {
   if (e.key !== "Escape") return;
   const modais = [
     ["modalZoom", "fecharZoom"],
     ["modalComprovante", "fecharModalComprovante"],
-    ["modalControleInterno", "fecharModalControleInterno"],
     ["modalCadastrarCliente", "fecharModalCadastrarCliente"],
     ["modalEditarPC", "fecharModalEditar"],
-    ["modalHistoricoAcoes", "fecharModalHistoricoAcoes"],
-    ["modalCardsHistorico", "fecharModalCardsHistorico"],
-    ["modalComprovantesAdmin", "fecharModalComprovantesAdmin"],
     ["modalHistoricoComprovantes", "fecharModalHistoricoComprovantes"],
     ["modalArquivadosComprovantes", "fecharModalArquivadosComprovantes"],
     ["modalCaixasConfig", "fecharModalCaixasConfig"],
@@ -4057,6 +4757,22 @@ document.addEventListener("keydown", function(e) {
   const pagCat = document.getElementById("paginaCatalogo");
   if (pagCat && !pagCat.classList.contains("hidden")) {
     fecharModalBuscarCatalogo();
+    return;
+  }
+  const paginasAdmin = [
+    ["paginaProofs", "fecharPaginaProofs"],
+    ["paginaComprovantesAdmin", "fecharModalComprovantesAdmin"],
+    ["paginaCardsHistoricoAdmin", "fecharModalCardsHistoricoAdmin"],
+    ["paginaHistoricoAcoes", "fecharModalHistoricoAcoes"],
+    ["paginaControleInterno", "fecharModalControleInterno"]
+  ];
+  for (const [pid, pfn] of paginasAdmin) {
+    const pel = document.getElementById(pid);
+    if (pel && !pel.classList.contains("hidden")) {
+      if (typeof window[pfn] === "function") window[pfn]();
+      else show("admin");
+      return;
+    }
   }
 });
 </script>
@@ -4081,86 +4797,6 @@ document.addEventListener("keydown", function(e) {
 
       <div class="mt-4 pt-3 border-t border-violet-100 flex justify-end">
         <button onclick="fecharModalCaixasConfig()" class="px-4 py-2 bg-slate-100 text-slate-600 rounded-xl text-xs font-bold hover:bg-slate-200 transition">Concluído</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- MODAL CONTROLE INTERNO AIKO & GABS -->
-  <div id="modalControleInterno" class="hidden fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-    <div class="bg-white rounded-3xl max-w-2xl w-full p-6 shadow-2xl border border-violet-100 fade max-h-[90vh] overflow-y-auto">
-      <div class="flex justify-between items-center mb-4">
-        <h3 class="font-bold text-lg text-purple-700 flex items-center gap-2">
-          <i data-lucide="calculator" class="w-5 h-5"></i> Controle Interno Aiko & Gabs
-        </h3>
-        <button onclick="fecharModalControleInterno()" class="text-slate-400 hover:text-slate-600 font-bold text-xl">&times;</button>
-      </div>
-
-      <!-- Formulário de lançamento de custos internos -->
-      <div class="bg-purple-50/50 p-4 rounded-2xl border border-purple-100 mb-6 space-y-3">
-        <h4 class="font-bold text-xs text-purple-800 uppercase tracking-wide flex items-center gap-1.5">
-          <i data-lucide="plus-circle" class="w-4 h-4"></i> Registrar Novo Custo ou Compra Interna
-        </h4>
-        
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label class="text-[11px] font-bold text-slate-600 block mb-1">Descrição do Custo / Compra *</label>
-            <input id="ciDescricao" placeholder="Ex: Frete Lote Coreia ou Photocard Milk" class="w-full px-3 py-2 rounded-xl bg-white border border-violet-200 text-xs">
-          </div>
-          <div>
-            <label class="text-[11px] font-bold text-slate-600 block mb-1">Valor do Custo (R$) *</label>
-            <input id="ciValor" type="number" step="0.01" placeholder="0.00" class="w-full px-3 py-2 rounded-xl bg-white border border-violet-200 text-xs">
-          </div>
-        </div>
-
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div>
-            <label class="text-[11px] font-bold text-slate-600 block mb-1">Tipo de Operação</label>
-            <select id="ciTipo" class="w-full px-3 py-2 rounded-xl bg-white border border-violet-200 text-xs">
-              <option value="Frete Lote">Frete Lote</option>
-              <option value="Taxa Importação">Taxa Importação / Receita Federal</option>
-              <option value="Compra de Card (Estoque)">Compra de Card (Estoque / Joiner)</option>
-              <option value="Compra de Card Pessoal (Aiko)">Compra de Card Pessoal (Aiko)</option>
-              <option value="Compra de Card Pessoal (Gabs)">Compra de Card Pessoal (Gabs)</option>
-              <option value="Material / Embalagem">Material / Embalagem</option>
-              <option value="Outros">Outros</option>
-            </select>
-          </div>
-          <div>
-            <label class="text-[11px] font-bold text-slate-600 block mb-1">Caixa / Lote Vinculado</label>
-            <select id="ciCaixaSelect" class="w-full px-3 py-2 rounded-xl bg-white border border-violet-200 text-xs"></select>
-          </div>
-          <div>
-            <label class="text-[11px] font-bold text-slate-600 block mb-1">Tirado do Bolso Por *</label>
-            <select id="ciLancadoPor" class="w-full px-3 py-2 rounded-xl bg-white border border-violet-200 text-xs font-bold text-purple-700">
-              <option value="Aiko">Aiko</option>
-              <option value="Gabs">Gabs</option>
-            </select>
-          </div>
-        </div>
-
-        <div>
-          <label class="text-[11px] font-bold text-slate-600 block mb-1">Foto do Comprovante / Recibo (Obrigatório) *</label>
-          <input id="ciComprovanteInput" type="file" accept="image/*,.pdf" class="w-full px-3 py-1.5 rounded-xl bg-white border border-violet-200 text-xs">
-        </div>
-
-        <button onclick="salvarCustoInterno()" class="w-full py-2.5 rounded-xl bg-purple-600 text-white font-bold text-xs hover:bg-purple-700 transition shadow-sm flex items-center justify-center gap-1.5">
-          <i data-lucide="check-circle" class="w-4 h-4"></i> Salvar Custo e Comprovante Interno
-        </button>
-      </div>
-
-      <!-- Resumo do Controle Interno -->
-      <div id="resumoControleInternoCard" class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6"></div>
-
-      <!-- Galeria / Lista Visual de Comprovantes Internos -->
-      <div class="space-y-3">
-        <h4 class="font-bold text-xs text-purple-800 uppercase tracking-wide flex items-center gap-1.5">
-          <i data-lucide="receipt" class="w-4 h-4"></i> Comprovantes e Custos Registrados
-        </h4>
-        <div id="tabelaCustosInternos" class="max-h-80 overflow-y-auto space-y-3 pr-1"></div>
-      </div>
-
-      <div class="mt-6 pt-4 border-t border-violet-100 flex justify-end">
-        <button onclick="fecharModalControleInterno()" class="px-4 py-2 bg-slate-100 text-slate-600 rounded-xl text-xs font-bold hover:bg-slate-200 transition">Fechar</button>
       </div>
     </div>
   </div>

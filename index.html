@@ -51,10 +51,42 @@
   window.collection = collection;
   window.getDocs = getDocs;
 
-  window.iniciarSincronizacaoRealtime();
+  
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", () => {
+    if (typeof window.iniciarSincronizacaoRealtime === "function") window.iniciarSincronizacaoRealtime();
+  });
+} else {
+  if (typeof window.iniciarSincronizacaoRealtime === "function") window.iniciarSincronizacaoRealtime();
+}
+
 </script>
 
 <script>
+
+function safeLucide() {
+  if (typeof window !== 'undefined' && window.lucide && typeof window.lucide.createIcons === 'function') {
+    try { window.lucide.createIcons(); } catch(e) {}
+  }
+}
+
+function pertenceAoCliente(item, clientKey) {
+  if (!item || !clientKey) return false;
+  let target = clientKey.toLowerCase().replace(/^@/, '');
+  let st = (item.status || '').toLowerCase().replace(/^@/, '');
+  let cli = (item.cliente || '').toLowerCase().replace(/^@/, '');
+  return st === target || cli === target;
+}
+
+function getDonoCard(item) {
+  if (!item) return "Disponível";
+  let st = item.status || "";
+  let cli = item.cliente || "";
+  if (st && st !== "disponivel" && st !== "standby" && st !== "arquivado") return st.startsWith("@") ? st : "@" + st;
+  if (cli && cli !== "disponivel" && cli !== "standby" && cli !== "arquivado") return cli.startsWith("@") ? cli : "@" + cli;
+  return "Disponível";
+}
+
 const LOJA = {
   nome: "Aiko & Gabs",
   subtitulo: "",
@@ -72,6 +104,11 @@ let ARQUIVADOS_COMPROVANTES = [];
 let HISTORICO_ACOES = [];
 let ADMIN_LOGADO = ""; // 'Aiko' ou 'Gabs'
 
+let CAIXAS_PERSONALIZADAS = ["Geral", "Caixa 1", "Caixa 2", "Caixa 3", "Caixa 4", "Caixa 5"];
+let COMPROVANTES_INTERNOS = [];
+let abaResumoAtual = 'geral';
+
+
 let STATUS_PERSONALIZADOS = [
   { id: "confirmado", nome: "Confirmado", cor: "bg-emerald-100 text-emerald-800 border-emerald-300" },
   { id: "warehouse", nome: "Warehouse", cor: "bg-sky-100 text-sky-800 border-sky-300" },
@@ -80,8 +117,8 @@ let STATUS_PERSONALIZADOS = [
   { id: "indo_casa", nome: "Indo para a casa", cor: "bg-teal-100 text-teal-800 border-teal-300" }
 ];
 
-let ARTISTAS_PERSONALIZADAS = ["Milk Pansawa", "Love Pattranite", "View Benyapa", "Tu Tontawan"];
-let ITENS_PERSONALIZADOS = ["Special Photocard", "Benefit Card", "Standard Card", "Polaroid"];
+let ARTISTAS_PERSONALIZADAS = ["Milk Pansawa", "Love Pattranite", "Tu Tontawan", "Prim Chanikarn", "View Benyapa", "June Wanwimol", "Emi Thasorn", "Bonnie Pasinee", "Namtan Tipnaree", "Film Rachanun", "Ciize Rutricha", "Jan Ployshompoo", "Jamie Juthapich", "Earn Preatsuda", "Kapook Ploynira", "Piploy Kanyarat"];
+let ITENS_PERSONALIZADOS = ["Special Photocard", "Benefit Card", "GMMTV Fan Fest Card", "Album Photocard", "Trading Card", "Polaroid", "Collectible Card", "Exclusive Card", "DVD/Bluray Card", "Concert Card"];
 let VERSOES_PERSONALIZADAS = ["Album Ver. A", "Album Ver. B", "Pre-Order Benefit", "Fansign Ver."];
 
 function iniciarSincronizacaoRealtime() {
@@ -90,9 +127,9 @@ function iniciarSincronizacaoRealtime() {
   window.onSnapshot(window.colEstoque, (snapshot) => {
     ESTOQUE_GERAL = [];
     snapshot.forEach((doc) => { ESTOQUE_GERAL.push({ id: doc.id, ...doc.data() }); });
-    renderVitrineDisponiveis();
-    if ($('admin') && !$('admin').classList.contains('hidden')) renderTabelaAdmin();
-    if ($('joiner') && !$('joiner').classList.contains('hidden')) renderizarConteudoCliente();
+    if (typeof renderVitrineDisponiveis === 'function') renderVitrineDisponiveis();
+    if ($('admin') && !$('admin').classList.contains('hidden') && typeof renderTabelaAdmin === 'function') renderTabelaAdmin();
+    if ($('joiner') && !$('joiner').classList.contains('hidden') && typeof renderizarConteudoCliente === 'function') renderizarConteudoCliente();
   });
 
   window.onSnapshot(window.colHistoricoEstoque, (snapshot) => {
@@ -151,6 +188,22 @@ function iniciarSincronizacaoRealtime() {
       renderizarGerenciadorItens();
     }
   });
+
+  window.onSnapshot(window.doc(window.db, "configuracoes", "caixas"), (docSnap) => {
+    if (docSnap.exists() && docSnap.data().lista) {
+      CAIXAS_PERSONALIZADAS = docSnap.data().lista;
+      popularDropdownsCaixa();
+    }
+  });
+
+  window.onSnapshot(window.colComprovantesInternos || window.collection(window.db, "comprovantes_internos"), (snapshot) => {
+    COMPROVANTES_INTERNOS = [];
+    if (snapshot && snapshot.forEach) {
+      snapshot.forEach((doc) => { COMPROVANTES_INTERNOS.push({ id: doc.id, ...doc.data() }); });
+    }
+    if ($('admin') && !$('admin').classList.contains('hidden')) renderResumoFinanceiro();
+  });
+
 
   window.onSnapshot(window.doc(window.db, "configuracoes", "versoes"), (docSnap) => {
     if (docSnap.exists() && docSnap.data().lista) {
@@ -324,8 +377,14 @@ function iniciarSincronizacaoRealtime() {
         <button onclick="abrirModalHistoricoAcoes()" class="inline-flex items-center gap-2 px-3 py-2 rounded-2xl bg-amber-100 text-amber-800 text-xs font-bold hover:bg-amber-200 transition shadow-sm">
           <i data-lucide="activity" class="w-4 h-4"></i> Atividades
         </button>
-        <button onclick="abrirModalClientes()" class="inline-flex items-center gap-2 px-3 py-2 rounded-2xl bg-sky-100 text-sky-700 text-xs font-bold hover:bg-sky-200 transition shadow-sm">
-          <i data-lucide="users" class="w-4 h-4"></i> Clientes
+        <button onclick="exportarCSV()" class="inline-flex items-center gap-2 px-3 py-2 rounded-2xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition shadow-sm" title="Exportar Planilha CSV">
+          <i data-lucide="download" class="w-4 h-4"></i> Exportar CSV
+        </button>
+        <button onclick="show('paginaClientes')" class="inline-flex items-center gap-2 px-3 py-2 rounded-2xl bg-indigo-100 text-indigo-700 text-xs font-bold hover:bg-indigo-200 transition shadow-sm" title="Gestão Completa de Clientes">
+          <i data-lucide="users" class="w-4 h-4"></i> Clientes & Joiners
+        </button>
+        <button onclick="abrirModalControleInterno()" class="inline-flex items-center gap-2 px-3 py-2 rounded-2xl bg-purple-100 text-purple-700 text-xs font-bold hover:bg-purple-200 transition shadow-sm" title="Controle Interno Aiko & Gabs">
+          <i data-lucide="calculator" class="w-4 h-4"></i> Controle Interno
         </button>
       </div>
     </div>
@@ -341,7 +400,7 @@ function iniciarSincronizacaoRealtime() {
       
       <!-- Cadastrar Novo Photocard -->
       <div class="bg-white rounded-3xl p-6 shadow-md shadow-violet-100 border border-violet-100">
-        <h3 class="font-bold text-lg text-violet-700 mb-3 flex items-center gap-2"><i data-lucide="sparkles" class="w-5 h-5"></i> Cadastrar Novo Photocard</h3>
+        <div class="flex items-center justify-between mb-3 pb-2 border-b border-violet-100 flex-wrap gap-2"><h3 class="font-bold text-lg text-violet-700 flex items-center gap-2"><i data-lucide="sparkles" class="w-5 h-5"></i> Cadastrar Novo Photocard</h3><button type="button" onclick="abrirModalBuscarCatalogo()" class="px-3 py-1.5 rounded-xl bg-gradient-to-r from-violet-500 to-sky-500 text-white font-bold text-xs shadow hover:brightness-105 transition flex items-center gap-1.5"><i data-lucide="book-open" class="w-3.5 h-3.5"></i> ⚡ Autopreencher do Catálogo</button></div><input type="hidden" id="fotoUrlCatalog"><div id="previewFotoCatalog" class="hidden mb-3"></div>
         <div class="space-y-3">
           
           <div class="relative">
@@ -391,8 +450,13 @@ function iniciarSincronizacaoRealtime() {
               <input id="pcPreco" type="number" step="0.01" class="w-full px-3 py-2 rounded-xl bg-violet-50 border border-violet-200 text-sm">
             </div>
             <div>
-              <label class="text-xs font-bold text-slate-500 block mb-1">Caixa</label>
-              <input id="pcLocal" class="w-full px-3 py-2 rounded-xl bg-violet-50 border border-violet-200 text-sm">
+              <div class="flex items-center justify-between mb-1">
+                <label class="text-xs font-bold text-slate-500">Caixa</label>
+                <button onclick="abrirModalCaixasConfig()" class="text-xs font-bold text-violet-600 hover:text-violet-800 flex items-center gap-1">
+                  <i data-lucide="settings" class="w-3.5 h-3.5"></i> Personalizar Caixas
+                </button>
+              </div>
+              <select id="pcLocal" class="w-full px-3 py-2 rounded-xl bg-violet-50 border border-violet-200 text-sm focus:outline-none focus:ring-2 focus:ring-violet-300"></select>
             </div>
           </div>
 
@@ -500,7 +564,26 @@ function iniciarSincronizacaoRealtime() {
 
     </div>
 
-    <div class="space-y-4">
+    
+      <!-- RESUMO FINANCEIRO COMPLETO & DIVISÃO AIKO & GABS -->
+      <div id="resumoFinanceiroSection" class="bg-white rounded-3xl p-6 shadow-md shadow-violet-100 border border-violet-100 mb-8">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-4 pb-3 border-b border-violet-100">
+          <div>
+            <h3 class="font-bold text-xl text-violet-700 flex items-center gap-2">
+              <i data-lucide="pie-chart" class="w-5 h-5 text-violet-600"></i> Resumo Financeiro & Balanço Aiko & Gabs
+            </h3>
+            <p class="text-xs text-slate-500">Acompanhamento de Entradas, Custos Lançados, Acerto 50/50 e Divisão do Lucro da Loja</p>
+          </div>
+          <div class="flex items-center gap-1 bg-violet-50 p-1 rounded-2xl border border-violet-100 flex-wrap">
+            <button onclick="alternarAbaResumo('geral')" id="btnResumoGeral" class="px-3 py-1.5 rounded-xl font-bold text-xs bg-violet-600 text-white shadow-sm transition">Visão Geral & Acerto</button>
+            <button onclick="alternarAbaResumo('caixa')" id="btnResumoCaixa" class="px-3 py-1.5 rounded-xl font-bold text-xs text-slate-600 hover:text-violet-600 transition">Por Caixa</button>
+            <button onclick="alternarAbaResumo('cliente')" id="btnResumoCliente" class="px-3 py-1.5 rounded-xl font-bold text-xs text-slate-600 hover:text-violet-600 transition">Por Cliente</button>
+          </div>
+        </div>
+
+        <div id="conteudoResumoFinanceiro"></div>
+      </div>
+<div class="space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-4">
         <h3 class="font-bold text-xl text-violet-700 flex items-center gap-2"><i data-lucide="database" class="w-5 h-5"></i> Gerenciamento de Estoque por Caixas</h3>
         <div class="w-full sm:w-72">
@@ -530,6 +613,91 @@ function iniciarSincronizacaoRealtime() {
     </div>
 
     <div id="containerAreaCliente" class="mt-6"></div>
+  </section>
+
+
+  <!-- PÁGINA INTEIRA DE GESTÃO COMPLETA DE CLIENTES & JOINERS -->
+  <section id="paginaClientes" class="hidden fade w-full space-y-6">
+    <div class="flex flex-wrap items-center justify-between gap-3 bg-white p-5 rounded-3xl border border-violet-100 shadow-md shadow-violet-100">
+      <div>
+        <h2 class="text-2xl font-bold text-violet-700 flex items-center gap-2">
+          <i data-lucide="users" class="w-6 h-6 text-violet-600"></i> Gestão Completa de Clientes & Joiners
+        </h2>
+        <p class="text-xs text-slate-500">Gerencie todas as clientes cadastradas, senhas, compras e acesse a área individual.</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <button onclick="abrirModalCadastrarCliente()" class="px-4 py-2.5 rounded-2xl bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 transition flex items-center gap-1.5 shadow-sm">
+          <i data-lucide="user-plus" class="w-4 h-4"></i> + Cadastrar Nova Cliente
+        </button>
+        <button onclick="show('admin')" class="px-4 py-2.5 rounded-2xl bg-violet-100 text-violet-700 font-bold text-xs hover:bg-violet-200 transition flex items-center gap-1.5">
+          <i data-lucide="arrow-left" class="w-4 h-4"></i> Voltar ao Painel Admin
+        </button>
+      </div>
+    </div>
+
+    <!-- Search bar -->
+    <div class="bg-white p-4 rounded-3xl border border-violet-100 shadow-sm flex flex-wrap items-center justify-between gap-4">
+      
+      <div class="flex items-center gap-2">
+        <button onclick="abrirModalCadastrarCliente()" class="px-4 py-2.5 rounded-2xl bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 transition flex items-center gap-1.5 shadow-sm">
+          <i data-lucide="user-plus" class="w-4 h-4"></i> + Cadastrar Nova Cliente
+        </button>
+      </div>
+
+      <div class="w-full sm:w-80">
+        <input id="inputBuscaPaginaClientes" oninput="renderPaginaClientes()" placeholder="Pesquisar por usuario (@), nome, WhatsApp ou senha..." class="w-full px-4 py-2.5 rounded-2xl bg-violet-50 border border-violet-200 text-xs focus:outline-none focus:ring-2 focus:ring-violet-300">
+      </div>
+    </div>
+
+    <div id="containerPaginaClientes"></div>
+  </section>
+
+  <!-- PÁGINA DEDICADA DO CATÁLOGO OFICIAL -->
+  <section id="paginaCatalogo" class="hidden fade w-full space-y-6">
+    <div class="flex flex-wrap items-center justify-between gap-3 bg-white p-5 rounded-3xl border border-violet-100 shadow-md shadow-violet-100">
+      <div>
+        <h2 class="text-xl sm:text-2xl font-bold text-violet-700 flex items-center gap-2">
+          <i data-lucide="book-open" class="w-6 h-6 text-violet-600"></i> Catálogo Oficial de Cards (GMMTV Girls)
+        </h2>
+        <p class="text-xs text-slate-500 mt-0.5">Importe seu JSON e selecione um card para preencher automaticamente Atriz, Item, Versão e Foto no cadastro.</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <label class="px-4 py-2.5 bg-gradient-to-r from-violet-600 to-sky-500 hover:brightness-105 text-white rounded-2xl text-xs font-bold cursor-pointer transition flex items-center gap-1.5 shadow-sm">
+          <i data-lucide="upload" class="w-4 h-4"></i> Importar JSON
+          <input type="file" accept=".json" onchange="importarJsonCatalogoLocal(this)" class="hidden">
+        </label>
+        <button type="button" onclick="fecharModalBuscarCatalogo()" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-2xl text-xs font-bold transition flex items-center gap-1.5">
+          <i data-lucide="arrow-left" class="w-4 h-4"></i> Voltar para o Admin
+        </button>
+      </div>
+    </div>
+
+    <div id="filtrosCatalogoContainer" class="hidden bg-white p-4 sm:p-5 rounded-3xl border border-violet-100 shadow-sm space-y-3">
+      <div class="flex flex-col sm:flex-row gap-2">
+        <div class="relative flex-1">
+          <input id="inputBuscaCatalogo" oninput="aoDigitarBuscaCatalogo()" placeholder="Buscar por atriz, coleção, número ou versão (ex: milk 001, pluto, secret)..." class="w-full pl-4 pr-9 py-2.5 rounded-2xl bg-violet-50 border border-violet-200 text-xs focus:outline-none focus:ring-2 focus:ring-violet-300">
+          <button type="button" id="btnLimparBuscaCatalogo" onclick="limparBuscaTextoCatalogo()" class="hidden absolute right-2.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-violet-200 hover:bg-violet-300 text-violet-800 text-xs font-bold flex items-center justify-center">&times;</button>
+        </div>
+
+        <select id="selectColecaoCatalogo" onchange="filtrarPorColecaoCatalogo(this.value)" class="sm:w-64 px-3 py-2.5 rounded-2xl bg-violet-50 border border-violet-200 text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-violet-300">
+          <option value="">Todas as Coleções / Itens</option>
+        </select>
+
+        <button type="button" id="btnSecretCatalogo" onclick="toggleSecretCatalogo()" class="px-3.5 py-2.5 rounded-2xl text-xs font-bold transition flex items-center gap-1.5 bg-amber-50 text-amber-700 hover:bg-amber-100 border border-amber-200 shrink-0">
+          ✨ Apenas Secrets
+        </button>
+      </div>
+
+      <div id="filtroAtrizesChipsModal" class="flex flex-wrap gap-1.5"></div>
+
+      <div class="flex items-center justify-between text-[11px] text-slate-500 pt-1">
+        <span id="contadorResultadosCatalogo" class="font-bold text-violet-700"></span>
+        <button type="button" onclick="limparTodosFiltrosCatalogo()" class="text-violet-600 hover:text-violet-800 font-bold underline">Limpar filtros</button>
+      </div>
+    </div>
+
+    <div id="gridCatalogoModal" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5"></div>
+    <div id="infoPaginacaoCatalogo" class="text-center pb-6"></div>
   </section>
 
 </main>
@@ -642,7 +810,7 @@ function iniciarSincronizacaoRealtime() {
         </div>
         <div>
           <label class="text-xs font-bold text-slate-500">Caixa</label>
-          <input id="editLocal" class="w-full px-3 py-2 rounded-xl bg-violet-50 border border-violet-200 text-sm mt-1">
+          <select id="editLocal" class="w-full px-3 py-2 rounded-xl bg-violet-50 border border-violet-200 text-sm mt-1 focus:outline-none focus:ring-2 focus:ring-violet-300"></select>
         </div>
       </div>
 
@@ -1174,6 +1342,7 @@ function adicionarNovoPCAdmin() {
   const dataFreteNac = $("pcDataFreteNac").value.trim();
 
   const fileInput = $("pcFotoInput");
+  const fotoCatalogUrl = $("fotoUrlCatalog") ? $("fotoUrlCatalog").value : "";
 
   if (fileInput.files && fileInput.files[0]) {
     const reader = new FileReader();
@@ -1182,16 +1351,18 @@ function adicionarNovoPCAdmin() {
     };
     reader.readAsDataURL(fileInput.files[0]);
   } else {
-    salvarNovoItemNoEstoque(nomeCompleto, preco, pagoCard, local, statusEnvioId, freteInter, pagoFreteInter, dataFreteInter, taxaRf, pagoTaxaRf, dataTaxaRf, freteNac, pagoFreteNac, dataFreteNac, "");
+    salvarNovoItemNoEstoque(nomeCompleto, preco, pagoCard, local, statusEnvioId, freteInter, pagoFreteInter, dataFreteInter, taxaRf, pagoTaxaRf, dataTaxaRf, freteNac, pagoFreteNac, dataFreteNac, fotoCatalogUrl);
   }
 }
 
 async function salvarNovoItemNoEstoque(nome, preco, pagoCard, local, statusEnvioId, freteInter, pagoFreteInter, dataFreteInter, taxaRf, pagoTaxaRf, dataTaxaRf, freteNac, pagoFreteNac, dataFreteNac, fotoBase64) {
   const id = "pc_" + Date.now();
+  let det = extrairDetalhesCard({ nome });
   const novoCard = {
     id, nome, foto: fotoBase64, preco, status: "standby", local,
     freteInter, dataFreteInter, taxaRf, dataTaxaRf, freteNac, dataFreteNac,
-    pagoCard, pagoFreteInter, pagoTaxaRf, pagoFreteNac, statusEnvioId, rastreio: ""
+    pagoCard, pagoFreteInter, pagoTaxaRf, pagoFreteNac, statusEnvioId, rastreio: "",
+    atriz: det.atriz, item: det.item, versao: det.versao
   };
   if (window.db) {
     await window.setDoc(window.doc(window.db, "estoque", id), novoCard);
@@ -1218,7 +1389,7 @@ async function salvarNovoItemNoEstoque(nome, preco, pagoCard, local, statusEnvio
   $("pcFreteNac").value = "";
   $("pcPagoFreteNacCheck").checked = false;
   $("pcDataFreteNac").value = "";
-  $("pcFotoInput").value = "";
+  $("pcFotoInput").value = ""; if ($("fotoUrlCatalog")) $("fotoUrlCatalog").value = ""; if ($("previewFotoCatalog")) $("previewFotoCatalog").classList.add("hidden");
   alert("Photocard cadastrado em Standby com sucesso!");
 }
 
@@ -1414,7 +1585,7 @@ function renderizarListaTodasClientes() {
     `;
   });
   $("containerListaTodasClientes").innerHTML = html;
-  lucide.createIcons();
+  safeLucide();
 }
 
 function abrirModalEditarCliente(key) {
@@ -1563,7 +1734,7 @@ function renderizarCardsHistoricoAdmin() {
     });
     container.innerHTML = html;
   }
-  lucide.createIcons();
+  safeLucide();
 }
 
 function abrirModalHistoricoAcoes() {
@@ -1635,7 +1806,7 @@ function renderizarListaComprovantesAdmin() {
     `;
   });
   $("containerListaComprovantes").innerHTML = html;
-  lucide.createIcons();
+  safeLucide();
 }
 
 function renderizarHistoricoComprovantesAdmin() {
@@ -1697,7 +1868,7 @@ function renderizarHistoricoComprovantesAdmin() {
     `;
   });
   $("containerHistoricoComprovantes").innerHTML = html;
-  lucide.createIcons();
+  safeLucide();
 }
 
 function renderizarArquivadosComprovantesAdmin() {
@@ -1737,7 +1908,7 @@ function renderizarArquivadosComprovantesAdmin() {
     `;
   });
   $("containerArquivadosComprovantes").innerHTML = html;
-  lucide.createIcons();
+  safeLucide();
 }
 
 function interpretarChaveItem(itemKey) {
@@ -2157,7 +2328,7 @@ function renderTabelaAdmin() {
     `;
   }
   $("containerTabelaAdmin").innerHTML = htmlCaixas;
-  lucide.createIcons();
+  safeLucide();
 }
 
 async function excluirPC(id) {
@@ -2367,7 +2538,7 @@ function renderVitrineDisponiveis() {
       `;
     }).join("")}</div>`;
   }
-  lucide.createIcons();
+  safeLucide();
 }
 
 function login(e) {
@@ -2418,7 +2589,7 @@ function renderizarConteudoCliente() {
 
   if (!meusPCs.length) {
     $("containerAreaCliente").innerHTML = `${botaoComprovanteHtml}<p class="text-slate-400 text-center py-8">Você ainda não tem itens comprados vinculados</p>`;
-    lucide.createIcons();
+    safeLucide();
     return;
   }
 
@@ -2561,16 +2732,1201 @@ function renderizarConteudoCliente() {
     `;
   }
   $("containerAreaCliente").innerHTML = htmlCaixas;
-  lucide.createIcons();
+  safeLucide();
+}
+
+
+// --- FUNÇÕES AUXILIARES DE CLIENTE E CAIXAS ---
+function pertenceAoCliente(pc, key) {
+  if (!key) return false;
+  let keyClean = key.trim().toLowerCase().replace(/^@/, '');
+  let pcDono = (pc.cliente || pc.status || '').trim().toLowerCase().replace(/^@/, '');
+  return pcDono === keyClean;
+}
+
+function getDonoCard(pc) {
+  let c = pc.cliente || pc.status || '';
+  if (!c || c === 'standby' || c === 'disponivel') return 'Disponível';
+  return c.startsWith('@') ? c : '@' + c;
+}
+
+function popularDropdownsCaixa() {
+  ['pcLocal', 'editLocal', 'filtroCaixaExcel'].forEach(id => {
+    let el = $(id);
+    if (!el) return;
+    let valAtual = el.value;
+    if (id === 'filtroCaixaExcel') {
+      el.innerHTML = '<option value="">Todas as Caixas</option>' + CAIXAS_PERSONALIZADAS.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+    } else {
+      el.innerHTML = CAIXAS_PERSONALIZADAS.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+    }
+    if (valAtual && CAIXAS_PERSONALIZADAS.includes(valAtual)) el.value = valAtual;
+  });
+}
+
+function abrirModalCaixasConfig() {
+  renderizarGerenciadorCaixas();
+  $('modalCaixasConfig').classList.remove('hidden');
+}
+function fecharModalCaixasConfig() { $('modalCaixasConfig').classList.add('hidden'); }
+
+function renderizarGerenciadorCaixas() {
+  let html = "";
+  CAIXAS_PERSONALIZADAS.forEach((c, idx) => {
+    html += `<div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-violet-100 text-violet-800 text-xs font-bold">
+      <span>${esc(c)}</span>
+      ${c !== 'Geral' ? `<button onclick="removerCaixaPersonalizada(${idx})" class="hover:opacity-75 text-rose-600 font-bold ml-1">✕</button>` : ''}
+    </div>`;
+  });
+  $('listaCaixasConfigs').innerHTML = html || `<span class="text-xs text-slate-400">Nenhuma caixa customizada.</span>`;
+}
+
+async function adicionarCaixaPersonalizada() {
+  let nome = $('novaCaixaInput').value.trim();
+  if (!nome) return alert("Digite o nome da caixa!");
+  if (CAIXAS_PERSONALIZADAS.includes(nome)) return alert("Essa caixa já existe!");
+  CAIXAS_PERSONALIZADAS.push(nome);
+  if (window.db) {
+    await window.setDoc(window.doc(window.db, "configuracoes", "caixas"), { lista: CAIXAS_PERSONALIZADAS });
+  }
+  $('novaCaixaInput').value = "";
+  renderizarGerenciadorCaixas();
+  popularDropdownsCaixa();
+}
+
+async function removerCaixaPersonalizada(idx) {
+  let c = CAIXAS_PERSONALIZADAS[idx];
+  if (c === 'Geral') return alert("A caixa Geral não pode ser removida.");
+  CAIXAS_PERSONALIZADAS.splice(idx, 1);
+  if (window.db) {
+    await window.setDoc(window.doc(window.db, "configuracoes", "caixas"), { lista: CAIXAS_PERSONALIZADAS });
+  }
+  renderizarGerenciadorCaixas();
+  popularDropdownsCaixa();
+}
+
+// --- CONTROLE INTERNO AIKO & GABS ---
+function abrirModalControleInterno() {
+  renderizarControleInterno();
+  $('modalControleInterno').classList.remove('hidden');
+}
+function fecharModalControleInterno() { $('modalControleInterno').classList.add('hidden'); }
+
+function isCardPessoal(item) {
+  if (!item) return null;
+  let dono = (getDonoCard(item) || '').toLowerCase();
+  if (dono.includes('aiko') || item.status === 'aiko' || item.cliente === 'aiko' || item.cliente === '@aiko') return 'Aiko';
+  if (dono.includes('gabs') || item.status === 'gabs' || item.cliente === 'gabs' || item.cliente === '@gabs') return 'Gabs';
+  return null;
+}
+
+
+let contadorItensCI = 0;
+
+function adicionarLinhaItemCI(nomeVal = '', precoVal = '') {
+  const container = $('containerItensDinamicosCI');
+  if (!container) return;
+  const idLinha = 'linha_ci_' + (++contadorItensCI);
+  const div = document.createElement('div');
+  div.id = idLinha;
+  div.className = 'flex items-center gap-2 text-xs';
+  div.innerHTML = `
+    <input placeholder="Nome do Card / Item" value="${esc(nomeVal)}" class="input-ci-item-nome flex-1 px-2.5 py-1.5 rounded-xl bg-violet-50/60 border border-violet-200 text-xs">
+    <input type="number" step="0.01" placeholder="R$ 0.00" value="${precoVal}" oninput="atualizarTotalDinamicoCI()" class="input-ci-item-preco w-24 px-2.5 py-1.5 rounded-xl bg-violet-50/60 border border-violet-200 text-xs">
+    <button type="button" onclick="document.getElementById('${idLinha}').remove(); atualizarTotalDinamicoCI();" class="p-1.5 text-rose-400 hover:text-rose-600 font-bold">&times;</button>
+  `;
+  container.appendChild(div);
+  atualizarTotalDinamicoCI();
+}
+
+function atualizarTotalDinamicoCI() {
+  const precos = Array.from(document.querySelectorAll('.input-ci-item-preco')).map(i => parseFloat(i.value) || 0);
+  const tot = precos.reduce((a, b) => a + b, 0);
+  if ($('totalItensDinamicosCI')) $('totalItensDinamicosCI').textContent = 'R$ ' + tot.toFixed(2);
+}
+
+function obterItensDinamicosCI() {
+  const nomes = Array.from(document.querySelectorAll('.input-ci-item-nome')).map(i => i.value.trim());
+  const precos = Array.from(document.querySelectorAll('.input-ci-item-preco')).map(i => parseFloat(i.value) || 0);
+  let res = [];
+  for (let i = 0; i < nomes.length; i++) {
+    if (nomes[i] || precos[i] > 0) {
+      res.push({ nome: nomes[i] || 'Item ' + (i+1), preco: precos[i] });
+    }
+  }
+  return res;
+}
+
+async function editarPrecosCustoInterno(id) {
+  const comp = COMPROVANTES_INTERNOS.find(c => c.id === id);
+  if (!comp) return;
+  let novoValorStr = prompt(`Atualizar valor total de "${comp.descricao}":`, comp.valor);
+  if (novoValorStr !== null) {
+    let nv = parseFloat(novoValorStr);
+    if (!isNaN(nv) && nv >= 0) {
+      comp.valor = nv;
+      if (window.db) {
+        await window.setDoc(window.doc(window.db, "comprovantes_internos", id), comp, { merge: true });
+      }
+      renderizarControleInterno();
+      renderResumoFinanceiro();
+      alert("Preço atualizado com sucesso!");
+    }
+  }
+}
+
+function abrirModalControleInterno() {
+  if ($('modalControleInterno')) $('modalControleInterno').classList.remove('hidden');
+  renderizarCheckboxesCardsCI();
+  renderizarControleInterno();
+  if (window.lucide) safeLucide();
+}
+
+function fecharModalControleInterno() {
+  if ($('modalControleInterno')) $('modalControleInterno').classList.add('hidden');
+}
+
+function renderizarCheckboxesCardsCI() {
+  let cont = $('containerCheckboxesCardsCI');
+  if (!cont) return;
+  if (!ESTOQUE_GERAL.length) {
+    cont.innerHTML = '<p class="text-xs text-slate-400 p-3 text-center">Nenhum card cadastrado no estoque ainda.</p>';
+    return;
+  }
+  let html = '';
+  ESTOQUE_GERAL.forEach(item => {
+    let pJoiner = (parseFloat(item.preco || 0) + parseFloat(item.freteInter || 0) + parseFloat(item.taxaRf || 0) + parseFloat(item.freteNac || 0));
+    html += `
+      <div class="p-2 rounded-xl bg-violet-50/50 border border-violet-100 text-xs space-y-1.5">
+        <div class="flex items-center justify-between">
+          <label class="flex items-center gap-2 font-bold text-slate-700 cursor-pointer">
+            <input type="checkbox" value="${item.id}" onchange="toggleCardCI('${item.id}', this.checked)" class="check-card-ci accent-purple-600 w-4 h-4">
+            <span>${esc(item.nome)}</span>
+          </label>
+          <span class="text-[11px] font-bold text-emerald-700">Vendido Joiner: R$ ${pJoiner.toFixed(2)}</span>
+        </div>
+        <div id="boxCustoSeller_${item.id}" class="hidden flex items-center justify-between gap-2 pt-1 border-t border-violet-100 text-[11px]">
+          <span class="text-slate-500 font-semibold">Custo na Seller (R$):</span>
+          <div class="flex items-center gap-2">
+            <input id="inputCustoSeller_${item.id}" type="number" step="0.01" value="${item.custoCompra || ''}" placeholder="0.00" oninput="atualizarLucroCardCI('${item.id}', ${pJoiner})" class="w-24 px-2 py-1 rounded-lg border border-violet-200 bg-white text-xs font-bold text-slate-800 focus:outline-none">
+            <span id="labelLucroCardCI_${item.id}" class="font-extrabold text-violet-700">Lucro: R$ 0.00</span>
+          </div>
+        </div>
+      </div>
+    `;
+  });
+  cont.innerHTML = html;
+}
+
+function toggleCardCI(id, checked) {
+  let box = $('boxCustoSeller_' + id);
+  if (box) {
+    if (checked) box.classList.remove('hidden'); else box.classList.add('hidden');
+  }
+  recalcularTotalAutoCI();
+}
+
+function atualizarLucroCardCI(id, pJoiner) {
+  let inp = $('inputCustoSeller_' + id);
+  let lbl = $('labelLucroCardCI_' + id);
+  if (!inp || !lbl) return;
+  let cSeller = parseFloat(inp.value) || 0;
+  let lucro = pJoiner - cSeller;
+  lbl.textContent = (lucro >= 0 ? `Lucro: + R$ ${lucro.toFixed(2)}` : `Prejuízo: R$ ${lucro.toFixed(2)}`);
+  lbl.className = lucro >= 0 ? "font-extrabold text-emerald-600" : "font-extrabold text-rose-600";
+  recalcularTotalAutoCI();
+}
+
+function recalcularTotalAutoCI() {
+  let total = 0;
+  document.querySelectorAll('.check-card-ci:checked').forEach(cb => {
+    let inp = $('inputCustoSeller_' + cb.value);
+    if (inp) total += (parseFloat(inp.value) || 0);
+  });
+  if ($('ciValor') && total > 0) $('ciValor').value = total.toFixed(2);
+}
+
+async function salvarCustoInterno() {
+  let desc = $('ciDescricao').value.trim();
+  let valorInput = parseFloat($('ciValor').value) || 0;
+  let tipo = $('ciTipo').value;
+  let caixa = $('ciCaixaSelect').value;
+  let por = $('ciLancadoPor').value;
+  let fileEl = $('ciComprovanteInput');
+
+  if (!desc) return alert("Preencha a descrição ou nome da seller!");
+  if (!fileEl.files || !fileEl.files[0]) return alert("É OBRIGATÓRIO anexar a foto do comprovante / Pix!");
+
+  let cardsSelecionados = [];
+  let totalCustosSellers = 0;
+
+  document.querySelectorAll('.check-card-ci:checked').forEach(cb => {
+    let idCard = cb.value;
+    let card = ESTOQUE_GERAL.find(x => x.id === idCard);
+    let inp = $('inputCustoSeller_' + idCard);
+    let cSeller = inp ? (parseFloat(inp.value) || 0) : 0;
+    if (card) {
+      card.custoCompra = cSeller;
+      card.pagoPorSeller = por;
+      cardsSelecionados.push({
+        id: card.id,
+        nome: card.nome,
+        custoSeller: cSeller,
+        precoJoiner: (parseFloat(card.preco || 0) + parseFloat(card.freteInter || 0) + parseFloat(card.taxaRf || 0) + parseFloat(card.freteNac || 0)),
+        lucro: (parseFloat(card.preco || 0) + parseFloat(card.freteInter || 0) + parseFloat(card.taxaRf || 0) + parseFloat(card.freteNac || 0)) - cSeller
+      });
+      totalCustosSellers += cSeller;
+
+      if (window.db) {
+        window.setDoc(window.doc(window.db, "estoque", card.id), { custoCompra: cSeller, pagoPorSeller: por }, { merge: true });
+      }
+    }
+  });
+
+  let valorFinal = totalCustosSellers > 0 ? totalCustosSellers : valorInput;
+
+  let reader = new FileReader();
+  reader.onload = async function(e) {
+    let fotoBase64 = e.target.result;
+    let novoCusto = {
+      id: "ci_" + Date.now(),
+      descricao: desc,
+      valor: valorFinal,
+      tipo: tipo,
+      caixa: caixa,
+      lancadoPor: por,
+      comprovante: fotoBase64,
+      cardsVinculados: cardsSelecionados,
+      data: Date.now()
+    };
+
+    if (window.db) {
+      await window.setDoc(window.doc(window.db, "comprovantes_internos", novoCusto.id), novoCusto);
+      await registrarAcaoAdmin(`Lançou comprovante interno "${desc}" (R$ ${valorFinal.toFixed(2)}) pago por ${por}`);
+    } else {
+      COMPROVANTES_INTERNOS.push(novoCusto);
+    }
+
+    $('ciDescricao').value = "";
+    $('ciValor').value = "";
+    $('ciComprovanteInput').value = "";
+    renderizarCheckboxesCardsCI();
+    renderizarControleInterno();
+    renderResumoFinanceiro();
+    alert("Comprovante interno e custos das sellers registrados com sucesso!");
+  };
+  reader.readAsDataURL(fileEl.files[0]);
+}
+
+async function excluirCustoInterno(id) {
+  if (confirm("Deseja realmente excluir este comprovante interno?")) {
+    if (window.db) {
+      await window.deleteDoc(window.doc(window.db, "comprovantes_internos", id));
+    }
+    COMPROVANTES_INTERNOS = COMPROVANTES_INTERNOS.filter(c => c.id !== id);
+    renderizarControleInterno();
+    renderResumoFinanceiro();
+  }
+}
+
+function renderizarControleInterno() {
+  let selectCaixa = $('ciCaixaSelect');
+  if (selectCaixa) {
+    selectCaixa.innerHTML = '<option value="Geral">Geral / Todas</option>' + CAIXAS_PERSONALIZADAS.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+  }
+
+  let totalCustos = COMPROVANTES_INTERNOS.reduce((acc, curr) => acc + parseFloat(curr.valor || 0), 0);
+  
+  let totEntradas = 0;
+  ESTOQUE_GERAL.forEach(i => {
+    if (i.pagoCard) totEntradas += parseFloat(i.preco || 0);
+    if (i.pagoFreteInter) totEntradas += parseFloat(i.freteInter || 0);
+    if (i.pagoTaxaRf) totEntradas += parseFloat(i.taxaRf || 0);
+    if (i.pagoFreteNac) totEntradas += parseFloat(i.freteNac || 0);
+  });
+  let lucroReal = totEntradas - totalCustos;
+
+  let resumoEl = $('resumoControleInternoCard');
+  if (resumoEl) {
+    resumoEl.innerHTML = `
+      <div class="bg-violet-50 p-3 rounded-2xl border border-violet-100">
+        <span class="text-[10px] font-bold text-violet-600 block uppercase">Entradas Totais</span>
+        <span class="text-base font-extrabold text-violet-700">R$ ${totEntradas.toFixed(2)}</span>
+      </div>
+      <div class="bg-rose-50 p-3 rounded-2xl border border-rose-100">
+        <span class="text-[10px] font-bold text-rose-600 block uppercase">Custos / Comprovantes</span>
+        <span class="text-base font-extrabold text-rose-700">R$ ${totalCustos.toFixed(2)}</span>
+      </div>
+      <div class="bg-emerald-50 p-3 rounded-2xl border border-emerald-100">
+        <span class="text-[10px] font-bold text-emerald-600 block uppercase">Lucro Líquido Real</span>
+        <span class="text-base font-extrabold text-emerald-700">R$ ${lucroReal.toFixed(2)}</span>
+      </div>
+    `;
+  }
+
+  let tabelaEl = $('tabelaCustosInternos');
+  if (tabelaEl) {
+    if (!COMPROVANTES_INTERNOS.length) {
+      tabelaEl.innerHTML = `<p class="text-xs text-slate-400 p-6 text-center bg-violet-50/50 rounded-2xl border border-violet-100">Nenhum custo interno ou comprovante registrado ainda.</p>`;
+      return;
+    }
+    let rows = COMPROVANTES_INTERNOS.map(c => {
+      let badgeCor = c.lancadoPor === 'Aiko' ? 'bg-purple-100 text-purple-700 border-purple-200' : 'bg-sky-100 text-sky-700 border-sky-200';
+      let cardsHtml = '';
+      if (c.cardsVinculados && c.cardsVinculados.length) {
+        cardsHtml = '<div class="mt-2 space-y-1 bg-violet-50/70 p-2 rounded-xl border border-violet-100 text-[11px]">';
+        c.cardsVinculados.forEach(cv => {
+          cardsHtml += `
+            <div class="flex items-center justify-between text-slate-700">
+              <span>🎴 <b>${esc(cv.nome)}</b> (Seller: R$ ${parseFloat(cv.custoSeller||0).toFixed(2)})</span>
+              <span class="font-extrabold ${cv.lucro >= 0 ? 'text-emerald-600' : 'text-rose-600'}">${cv.lucro >= 0 ? '+ R$ ' + parseFloat(cv.lucro||0).toFixed(2) : '- R$ ' + Math.abs(cv.lucro||0).toFixed(2)}</span>
+            </div>
+          `;
+        });
+        cardsHtml += '</div>';
+      }
+
+      return `
+      <div class="p-4 rounded-2xl bg-white border border-violet-100 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
+        <div class="flex items-start gap-3 w-full">
+          ${c.comprovante ? `
+            <div class="w-16 h-20 rounded-xl overflow-hidden bg-violet-50 shrink-0 relative border border-violet-200 shadow-sm">
+              <img src="${esc(c.comprovante)}" class="w-full h-full object-cover zoomable" onclick="abrirZoom('${esc(c.comprovante)}')">
+            </div>
+          ` : ''}
+          <div class="w-full">
+            <div class="flex items-center gap-1.5 mb-1 flex-wrap">
+              <span class="font-bold text-slate-800 text-sm">${esc(c.descricao)}</span>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeCor}">${esc(c.lancadoPor || 'Aiko')}</span>
+            </div>
+            <span class="text-[11px] text-slate-500 block">Operação: <b>${esc(c.tipo || 'Custo')}</b> · Caixa: <b>${esc(c.caixa || 'Geral')}</b></span>
+            <span class="text-xs font-extrabold text-purple-700 mt-1 block">Total Pago: R$ ${parseFloat(c.valor || 0).toFixed(2)}</span>
+            ${cardsHtml}
+          </div>
+        </div>
+        <div class="flex items-center gap-2 w-full sm:w-auto justify-end shrink-0">
+          ${c.comprovante ? `<a href="${esc(c.comprovante)}" download="comprovante_interno_${c.id}.jpg" class="px-3 py-1.5 rounded-xl bg-sky-100 hover:bg-sky-200 text-sky-700 font-bold transition flex items-center gap-1 text-[11px]"><i data-lucide="download" class="w-3.5 h-3.5"></i> Baixar</a>` : ''}
+          <button onclick="excluirCustoInterno('${c.id}')" class="px-3 py-1.5 rounded-xl bg-rose-100 hover:bg-rose-200 text-rose-700 font-bold transition flex items-center gap-1 text-[11px]"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Excluir</button>
+        </div>
+      </div>
+      `;
+    }).join('');
+    tabelaEl.innerHTML = rows;
+    if (window.lucide) safeLucide();
+  }
+}
+
+// --- RESUMO FINANCEIRO ---
+function alternarAbaResumo(aba) {
+  abaResumoAtual = aba;
+  ['geral', 'caixa', 'cliente'].forEach(a => {
+    let btn = $('btnResumo' + a.charAt(0).toUpperCase() + a.slice(1));
+    if (btn) {
+      btn.className = a === aba ? "px-3 py-1.5 rounded-xl font-bold text-xs bg-violet-600 text-white shadow-sm transition" : "px-3 py-1.5 rounded-xl font-bold text-xs text-slate-600 hover:text-violet-600 transition";
+    }
+  });
+  renderResumoFinanceiro();
+}
+
+function renderResumoFinanceiro() {
+  let cont = $('conteudoResumoFinanceiro');
+  if (!cont) return;
+
+  let arrCustos = (window.COMPROVANTES_INTERNOS && window.COMPROVANTES_INTERNOS.length ? window.COMPROVANTES_INTERNOS : (typeof COMPROVANTES_INTERNOS !== 'undefined' ? COMPROVANTES_INTERNOS : []));
+
+  // 1. Filtrar Custos Compartilhados da Loja vs Compras Pessoais
+  let despesasLojaAiko = 0;
+  let despesasLojaGabs = 0;
+  let comprasPessoaisAiko = 0;
+  let comprasPessoaisGabs = 0;
+
+  arrCustos.forEach(c => {
+    let v = parseFloat(c.valor || 0);
+    let tipo = c.tipo || '';
+    let por = c.lancadoPor || 'Aiko';
+
+    let ehPessoal = tipo.includes('Pessoal') || (c.categoria === 'pessoal');
+
+    if (ehPessoal) {
+      if (por === 'Aiko' || tipo.includes('Aiko')) comprasPessoaisAiko += v;
+      else comprasPessoaisGabs += v;
+    } else {
+      // Despesa Operacional Compartilhada da Loja (50/50)
+      if (por === 'Aiko') despesasLojaAiko += v;
+      else despesasLojaGabs += v;
+    }
+  });
+
+  let totCustosCompartilhadosLoja = despesasLojaAiko + despesasLojaGabs;
+
+  // 2. Entradas da Loja vs Cards Pessoais no Estoque
+  let totRecebidoLoja = 0;
+  let totPendenteLoja = 0;
+  let totAikoPessoalEstoque = 0;
+  let totGabsPessoalEstoque = 0;
+
+  ESTOQUE_GERAL.forEach(i => {
+    let vC = parseFloat(i.preco || 0);
+    let vI = parseFloat(i.freteInter || 0);
+    let vT = parseFloat(i.taxaRf || 0);
+    let vN = parseFloat(i.freteNac || 0);
+    let totalCard = (i.pagoCard ? vC : 0) + (i.pagoFreteInter ? vI : 0) + (i.pagoTaxaRf ? vT : 0) + (i.pagoFreteNac ? vN : 0);
+
+    let donoPessoal = isCardPessoal(i);
+    if (donoPessoal === 'Aiko') {
+      totAikoPessoalEstoque += totalCard;
+    } else if (donoPessoal === 'Gabs') {
+      totGabsPessoalEstoque += totalCard;
+    } else {
+      // Card da Loja / Joiners
+      if (i.pagoCard) totRecebidoLoja += vC; else totPendenteLoja += vC;
+      if (i.pagoFreteInter) totRecebidoLoja += vI; else totPendenteLoja += vI;
+      if (i.pagoTaxaRf) totRecebidoLoja += vT; else totPendenteLoja += vT;
+      if (i.pagoFreteNac) totRecebidoLoja += vN; else totPendenteLoja += vN;
+    }
+  });
+
+  let lucroLiquidoLoja = totRecebidoLoja - totCustosCompartilhadosLoja;
+  let lucroAiko = lucroLiquidoLoja / 2;
+  let lucroGabs = lucroLiquidoLoja / 2;
+
+  if (abaResumoAtual === 'geral') {
+    // Acerto de contas de despesas operacionais da loja (50/50)
+    let textoAcerto = "";
+    let classeAcerto = "bg-violet-50 border-violet-200 text-violet-800";
+    if (despesasLojaAiko > despesasLojaGabs) {
+      let dif = (despesasLojaAiko - despesasLojaGabs) / 2;
+      textoAcerto = `👉 <b>Acerto 50/50 de Despesas da Loja</b>: Aiko pagou R$ ${despesasLojaAiko.toFixed(2)} e Gabs pagou R$ ${despesasLojaGabs.toFixed(2)} em custos operacionais da loja (fretes/taxas/estoque). Para igualar as despesas da loja, <b>Gabs deve transferir R$ ${dif.toFixed(2)} para Aiko</b>.`;
+      classeAcerto = "bg-purple-50 border-purple-200 text-purple-900";
+    } else if (despesasLojaGabs > despesasLojaAiko) {
+      let dif = (despesasLojaGabs - despesasLojaAiko) / 2;
+      textoAcerto = `👉 <b>Acerto 50/50 de Despesas da Loja</b>: Gabs pagou R$ ${despesasLojaGabs.toFixed(2)} e Aiko pagou R$ ${despesasLojaAiko.toFixed(2)} em custos operacionais da loja (fretes/taxas/estoque). Para igualar as despesas da loja, <b>Aiko deve transferir R$ ${dif.toFixed(2)} para Gabs</b>.`;
+      classeAcerto = "bg-sky-50 border-sky-200 text-sky-900";
+    } else {
+      textoAcerto = `✨ <b>Despesas da Loja 50/50 Perfeitas</b>: Ambas pagaram exatamente o mesmo valor de custos operacionais (R$ ${despesasLojaAiko.toFixed(2)} cada). Nenhuma transferência de despesa é necessária!`;
+      classeAcerto = "bg-emerald-50 border-emerald-200 text-emerald-900";
+    }
+
+    cont.innerHTML = `
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
+        <div class="bg-emerald-50 border border-emerald-200 p-4 rounded-2xl text-left">
+          <span class="text-[10px] font-bold text-emerald-700 uppercase tracking-wider block">Entradas da Loja</span>
+          <span class="text-xl font-extrabold text-emerald-800">R$ ${totRecebidoLoja.toFixed(2)}</span>
+          <span class="text-[10px] text-emerald-600 block mt-0.5">Pendentes: R$ ${totPendenteLoja.toFixed(2)}</span>
+        </div>
+        <div class="bg-rose-50 border border-rose-200 p-4 rounded-2xl text-left">
+          <span class="text-[10px] font-bold text-rose-700 uppercase tracking-wider block">Despesas da Loja (50/50)</span>
+          <span class="text-xl font-extrabold text-rose-800">R$ ${totCustosCompartilhadosLoja.toFixed(2)}</span>
+          <span class="text-[10px] text-rose-600 block mt-0.5">Aiko: R$ ${despesasLojaAiko.toFixed(2)} · Gabs: R$ ${despesasLojaGabs.toFixed(2)}</span>
+        </div>
+        <div class="bg-violet-50 border border-violet-200 p-4 rounded-2xl text-left">
+          <span class="text-[10px] font-bold text-violet-700 uppercase tracking-wider block">Lucro Líquido da Loja</span>
+          <span class="text-xl font-extrabold text-violet-800">R$ ${lucroLiquidoLoja.toFixed(2)}</span>
+        </div>
+        <div class="bg-indigo-50 border border-indigo-200 p-4 rounded-2xl text-left">
+          <span class="text-[10px] font-bold text-indigo-700 uppercase tracking-wider block">Lucro 50/50 p/ Cada</span>
+          <span class="text-xl font-extrabold text-indigo-800">R$ ${lucroAiko.toFixed(2)}</span>
+          <span class="text-[10px] text-indigo-600 block mt-0.5">Aiko: R$ ${lucroAiko.toFixed(2)} · Gabs: R$ ${lucroGabs.toFixed(2)}</span>
+        </div>
+      </div>
+
+      <!-- Caixa de Acerto de Despesas -->
+      <div class="p-4 rounded-2xl border ${classeAcerto} text-xs mb-4 flex items-center justify-between gap-3 shadow-sm">
+        <div>${textoAcerto}</div>
+      </div>
+
+      <!-- Aviso de Compras Pessoais -->
+      <div class="p-3.5 rounded-2xl bg-amber-50/80 border border-amber-200 text-xs text-amber-900 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+        <span>📌 <b>Compras &amp; Cards Pessoais (Individuais)</b>: Aiko possui R$ ${(comprasPessoaisAiko + totAikoPessoalEstoque).toFixed(2)} e Gabs possui R$ ${(comprasPessoaisGabs + totGabsPessoalEstoque).toFixed(2)} em compras e cards próprios. Como cada uma paga 100% dos seus próprios cards, esses valores <b>NÃO entram no acerto de despesas 50/50 nem na divisão de lucros da loja</b>.</span>
+      </div>
+    `;
+  } else if (abaResumoAtual === 'caixa') {
+    let porCaixa = {};
+    ESTOQUE_GERAL.forEach(i => {
+      let cx = i.local || 'Geral';
+      if (!porCaixa[cx]) porCaixa[cx] = { recebido: 0, pendente: 0, cards: 0 };
+      porCaixa[cx].cards++;
+      let vC = parseFloat(i.preco || 0), vI = parseFloat(i.freteInter || 0), vT = parseFloat(i.taxaRf || 0), vN = parseFloat(i.freteNac || 0);
+      if (i.pagoCard) porCaixa[cx].recebido += vC; else porCaixa[cx].pendente += vC;
+      if (i.pagoFreteInter) porCaixa[cx].recebido += vI; else porCaixa[cx].pendente += vI;
+      if (i.pagoTaxaRf) porCaixa[cx].recebido += vT; else porCaixa[cx].pendente += vT;
+      if (i.pagoFreteNac) porCaixa[cx].recebido += vN; else porCaixa[cx].pendente += vN;
+    });
+
+    let rows = Object.keys(porCaixa).map(cx => {
+      let d = porCaixa[cx];
+      let cust = arrCustos.filter(c => c.caixa === cx && !c.tipo.includes('Pessoal')).reduce((a, b) => a + parseFloat(b.valor || 0), 0);
+      let luc = d.recebido - cust;
+      return `
+        <tr class="border-b border-violet-50 text-xs text-slate-700">
+          <td class="py-2.5 px-3 font-bold text-violet-700">${esc(cx)}</td>
+          <td class="py-2.5 px-3">${d.cards} items</td>
+          <td class="py-2.5 px-3 text-emerald-600 font-bold">R$ ${d.recebido.toFixed(2)}</td>
+          <td class="py-2.5 px-3 text-amber-600 font-bold">R$ ${d.pendente.toFixed(2)}</td>
+          <td class="py-2.5 px-3 text-rose-600 font-bold">R$ ${cust.toFixed(2)}</td>
+          <td class="py-2.5 px-3 font-extrabold ${luc >= 0 ? 'text-violet-700' : 'text-rose-700'}">R$ ${luc.toFixed(2)}</td>
+        </tr>
+      `;
+    }).join('');
+
+    cont.innerHTML = `
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="text-[11px] font-bold text-slate-500 uppercase border-b border-violet-100 bg-violet-50/50">
+              <th class="py-2 px-3">Caixa</th>
+              <th class="py-2 px-3">Itens</th>
+              <th class="py-2 px-3">Entradas</th>
+              <th class="py-2 px-3">Pendente</th>
+              <th class="py-2 px-3">Custos Operacionais</th>
+              <th class="py-2 px-3">Lucro Líquido</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    `;
+  } else if (abaResumoAtual === 'cliente') {
+    let porCliente = {};
+    let keys = Object.keys(JOINERS);
+    keys.forEach(k => {
+      let c = JOINERS[k];
+      let userClean = k.startsWith('@') ? k : '@' + k;
+      let items = ESTOQUE_GERAL.filter(i => pertenceAoCliente(i, k));
+      let rec = 0, pen = 0;
+      items.forEach(i => {
+        let vC = parseFloat(i.preco || 0), vI = parseFloat(i.freteInter || 0), vT = parseFloat(i.taxaRf || 0), vN = parseFloat(i.freteNac || 0);
+        if (i.pagoCard) rec += vC; else pen += vC;
+        if (i.pagoFreteInter) rec += vI; else pen += vI;
+        if (i.pagoTaxaRf) rec += vT; else pen += vT;
+        if (i.pagoFreteNac) rec += vN; else pen += vN;
+      });
+      porCliente[userClean] = { nome: c.nome || 'Sem nome', cards: items.length, recebido: rec, pendente: pen };
+    });
+
+    let rows = Object.keys(porCliente).map(cli => {
+      let d = porCliente[cli];
+      return `
+        <tr class="border-b border-violet-50 text-xs text-slate-700">
+          <td class="py-2.5 px-3 font-bold text-violet-700">${esc(cli)}</td>
+          <td class="py-2.5 px-3">${esc(d.nome)}</td>
+          <td class="py-2.5 px-3 font-semibold">${d.cards} cards</td>
+          <td class="py-2.5 px-3 text-emerald-600 font-bold">R$ ${d.recebido.toFixed(2)}</td>
+          <td class="py-2.5 px-3 text-amber-600 font-bold">R$ ${d.pendente.toFixed(2)}</td>
+        </tr>
+      `;
+    }).join('');
+
+    cont.innerHTML = `
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="text-[11px] font-bold text-slate-500 uppercase border-b border-violet-100 bg-violet-50/50">
+              <th class="py-2 px-3">Cliente (@)</th>
+              <th class="py-2 px-3">Nome</th>
+              <th class="py-2 px-3">Cards</th>
+              <th class="py-2 px-3">Pago</th>
+              <th class="py-2 px-3">Pendente</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    `;
+  }
+}
+// --- PÁGINA INTEIRA DE GESTÃO DE CLIENTES ---
+
+function abrirModalCadastrarCliente() {
+  if ($('modalNovoUser')) $('modalNovoUser').value = '';
+  if ($('modalNovoNome')) $('modalNovoNome').value = '';
+  if ($('modalNovoWpp')) $('modalNovoWpp').value = '';
+  if ($('modalNovaSenha')) $('modalNovaSenha').value = '';
+  if ($('modalCadastrarCliente')) $('modalCadastrarCliente').classList.remove('hidden');
+}
+
+function fecharModalCadastrarCliente() {
+  if ($('modalCadastrarCliente')) $('modalCadastrarCliente').classList.add('hidden');
+}
+
+async function salvarNovoClienteModal() {
+  let user = ($('modalNovoUser') ? $('modalNovoUser').value : '').trim().toLowerCase().replace(/^@/, '');
+  let nome = ($('modalNovoNome') ? $('modalNovoNome').value : '').trim();
+  let wpp = ($('modalNovoWpp') ? $('modalNovoWpp').value : '').trim();
+  let senha = ($('modalNovaSenha') ? $('modalNovaSenha').value : '').trim();
+
+  if (!user || !nome || !senha) return alert('Preencha os campos obrigatórios da cliente!');
+  if (JOINERS[user]) return alert('Essa cliente já está cadastrada!');
+
+  if (window.db) {
+    await window.setDoc(window.doc(window.db, 'joiners', user), { nome, wpp, senha });
+    await registrarAcaoAdmin(`Cadastrou a nova cliente @${user} (${nome})`);
+  } else {
+    JOINERS[user] = { nome, wpp, senha };
+  }
+  fecharModalCadastrarCliente();
+  renderPaginaClientes();
+  alert('Cliente cadastrada com sucesso!');
+}
+
+function renderPaginaClientes() {
+  let cont = $('containerPaginaClientes');
+  if (!cont) return;
+  let busca = ($('inputBuscaPaginaClientes') ? $('inputBuscaPaginaClientes').value : '').toLowerCase().trim();
+  let keys = Object.keys(JOINERS);
+
+  let filtrados = keys.filter(k => {
+    let c = JOINERS[k];
+    let user = k.toLowerCase();
+    let nome = (c.nome || '').toLowerCase();
+    let wpp = (c.wpp || c.whatsapp || '').toLowerCase();
+    let senha = (c.senha || '').toLowerCase();
+    return user.includes(busca) || nome.includes(busca) || wpp.includes(busca) || senha.includes(busca);
+  });
+
+  if (filtrados.length === 0) {
+    cont.innerHTML = '<div class="p-8 text-center text-slate-400 bg-white rounded-3xl border border-violet-100">Nenhuma cliente encontrada.</div>';
+    return;
+  }
+
+  let html = filtrados.map(k => {
+    let c = JOINERS[k];
+    let userClean = k.startsWith('@') ? k : '@' + k;
+    let itemsCli = ESTOQUE_GERAL.filter(i => pertenceAoCliente(i, k));
+
+    let totPago = 0;
+    let totPendente = 0;
+    itemsCli.forEach(i => {
+      let vC = parseFloat(i.preco || 0);
+      let vI = parseFloat(i.freteInter || 0);
+      let vT = parseFloat(i.taxaRf || 0);
+      let vN = parseFloat(i.freteNac || 0);
+      if (i.pagoCard) totPago += vC; else totPendente += vC;
+      if (i.pagoFreteInter) totPago += vI; else totPendente += vI;
+      if (i.pagoTaxaRf) totPago += vT; else totPendente += vT;
+      if (i.pagoFreteNac) totPago += vN; else totPendente += vN;
+    });
+
+    let wppLimpo = (c.wpp || c.whatsapp || '').replace(/\D/g, '');
+    let linkZap = wppLimpo ? `https://wa.me/55${wppLimpo.replace(/^55/, '')}` : '';
+
+    return `
+    <div class="bg-white rounded-3xl p-5 shadow-md shadow-violet-100 border border-violet-100 flex flex-col justify-between hover:shadow-lg transition">
+      <div>
+        <div class="flex items-center justify-between mb-2">
+          <span class="font-bold text-violet-700 text-base flex items-center gap-1.5"><i data-lucide="user" class="w-4 h-4 text-violet-500"></i> ${userClean}</span>
+          <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-violet-100 text-violet-700">${itemsCli.length} ${itemsCli.length === 1 ? 'item' : 'itens'}</span>
+        </div>
+        <p class="text-sm font-semibold text-slate-700 mb-1">${esc(c.nome || 'Sem nome')}</p>
+        <p class="text-xs text-slate-500 mb-1 flex items-center gap-1">
+          <i data-lucide="phone" class="w-3.5 h-3.5 text-emerald-500"></i> WhatsApp: 
+          ${linkZap ? `<a href="${linkZap}" target="_blank" class="text-emerald-600 font-bold hover:underline">${esc(c.wpp || c.whatsapp)}</a>` : '<span class="text-slate-400">Não informado</span>'}
+        </p>
+        <p class="text-xs text-slate-500 mb-3 flex items-center gap-1">
+          <i data-lucide="key" class="w-3.5 h-3.5 text-amber-500"></i> Senha de Acesso: 
+          <code class="bg-amber-50 px-1.5 py-0.5 rounded text-amber-800 font-bold border border-amber-200">${esc(c.senha || 'Sem senha')}</code>
+        </p>
+        
+        <div class="grid grid-cols-2 gap-2 p-2.5 rounded-2xl bg-violet-50/60 border border-violet-100 mb-4 text-xs">
+          <div>
+            <span class="text-[10px] text-slate-500 block uppercase font-bold">Total Pago</span>
+            <span class="font-bold text-emerald-600">R$ ${totPago.toFixed(2)}</span>
+          </div>
+          <div>
+            <span class="text-[10px] text-slate-500 block uppercase font-bold">Pendente</span>
+            <span class="font-bold text-amber-600">R$ ${totPendente.toFixed(2)}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 pt-2 border-t border-violet-100">
+        <button onclick="clienteAtualKey='${esc(k)}'; show('joiner');" class="flex-1 py-2 rounded-xl bg-violet-500 text-white font-bold text-xs hover:bg-violet-600 transition flex items-center justify-center gap-1">
+          <i data-lucide="external-link" class="w-3.5 h-3.5"></i> Ver Área da Cliente
+        </button>
+        <button onclick="abrirModalEditarCliente('${esc(k)}')" class="p-2 rounded-xl bg-sky-50 text-sky-600 hover:bg-sky-100 transition" title="Editar Cliente">
+          <i data-lucide="edit" class="w-4 h-4"></i>
+        </button>
+        <button onclick="excluirCliente('${esc(k)}')" class="p-2 rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100 transition" title="Excluir Cliente">
+          <i data-lucide="trash-2" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+    `;
+  }).join('');
+
+  cont.innerHTML = `<div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">${html}</div>`;
+  if (window.lucide) safeLucide();
+}
+
+function abrirModalCadastrarCliente() {
+  $('modalNovoUser').value = '';
+  $('modalNovoNome').value = '';
+  $('modalNovoWpp').value = '';
+  $('modalNovaSenha').value = '';
+  $('modalCadastrarCliente').classList.remove('hidden');
+}
+function fecharModalCadastrarCliente() { $('modalCadastrarCliente').classList.add('hidden'); }
+
+async function salvarNovoClienteModal() {
+  let user = $('modalNovoUser').value.trim().toLowerCase().replace(/^@/, '');
+  let nome = $('modalNovoNome').value.trim();
+  let wpp = $('modalNovoWpp').value.trim();
+  let senha = $('modalNovaSenha').value.trim();
+
+  if (!user || !nome || !senha) return alert("Preencha os campos obrigatórios (Usuário, Nome e Senha)!");
+  if (JOINERS[user]) return alert("Essa cliente já está cadastrada!");
+
+  if (window.db) {
+    await window.setDoc(window.doc(window.db, "joiners", user), { nome, wpp, senha });
+    await registrarAcaoAdmin(`Cadastrou a nova cliente @${user} (${nome})`);
+  } else {
+    JOINERS[user] = { nome, wpp, senha };
+  }
+
+  fecharModalCadastrarCliente();
+  renderPaginaClientes();
+  alert("Cliente cadastrada com sucesso!");
+}
+
+
+// --- CATÁLOGO SHIISHOPPING / GMMTV GIRLS ---
+let CATALOGO_SHIISHOPPING = [];
+
+let atrizFiltroCatalogo = "";
+
+
+let limiteCatalogoModal = 60;
+let catalogoJsonCarregado = false;
+
+async function carregarCatalogoJSON() {
+  const arquivos = ['catalogo_cards_gmmtv_com_fotos.json', 'catalogo_cards_gmmtv.json'];
+  for (const arq of arquivos) {
+    try {
+      const res = await fetch(arq);
+      if (res.ok) {
+        const data = await res.json();
+        let arr = Array.isArray(data) ? data : (data && data.cards && Array.isArray(data.cards) ? data.cards : []);
+        if (arr.length > 0) {
+          CATALOGO_SHIISHOPPING = arr;
+          window.CATALOGO_SHIISHOPPING = arr;
+          catalogoJsonCarregado = true;
+          console.log(`Catálogo carregado de ${arq}: ${arr.length} cards`);
+          return true;
+        }
+      }
+    } catch (err) {
+      console.log(`Erro ao carregar ${arq}:`, err);
+    }
+  }
+  return false;
+}
+
+function importarJsonCatalogoLocal(input) {
+  if (!input || !input.files || !input.files[0]) return;
+  const reader = new FileReader();
+  reader.onload = function(e) {
+    try {
+      const data = JSON.parse(e.target.result);
+      let arr = Array.isArray(data) ? data : (data && data.cards && Array.isArray(data.cards) ? data.cards : []);
+      if (arr.length > 0) {
+        CATALOGO_SHIISHOPPING = arr;
+        window.CATALOGO_SHIISHOPPING = arr;
+          catalogoJsonCarregado = true;
+        atrizFiltroCatalogo = "";
+        colecaoFiltroCatalogo = "";
+        apenasSecretCatalogo = false;
+        limiteCatalogoModal = 60;
+        if ($("inputBuscaCatalogo")) $("inputBuscaCatalogo").value = "";
+        atualizarSelectColecoesCatalogo();
+        renderizarChipsAtrizesCatalogo();
+        renderizarGridCatalogoModal();
+        alert(`✨ Catálogo importado com sucesso! ${arr.length} cards carregados.`);
+      } else {
+        alert("O arquivo JSON selecionado não possui cards válidos.");
+      }
+    } catch (err) {
+      alert("Erro ao ler o arquivo JSON: " + err.message);
+    }
+  };
+  reader.readAsText(input.files[0]);
+}
+
+let colecaoFiltroCatalogo = "";
+let apenasSecretCatalogo = false;
+let timerBuscaCatalogo = null;
+
+function normalizarTextoCatalogo(txt) {
+  return String(txt || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+function cardPertenceAtrizCatalogo(c, atriz) {
+  if (!atriz) return true;
+  if (c.atriz === atriz) return true;
+  if (Array.isArray(c.integrantes_vinculados) && c.integrantes_vinculados.includes(atriz)) return true;
+  return false;
+}
+
+async function abrirModalBuscarCatalogo() {
+  show("paginaCatalogo");
+  atrizFiltroCatalogo = "";
+  colecaoFiltroCatalogo = "";
+  apenasSecretCatalogo = false;
+  limiteCatalogoModal = 60;
+  if ($("inputBuscaCatalogo")) $("inputBuscaCatalogo").value = "";
+  if ($("btnLimparBuscaCatalogo")) $("btnLimparBuscaCatalogo").classList.add("hidden");
+  atualizarBotaoSecretCatalogo();
+  if (!catalogoJsonCarregado) {
+    let grid = $("gridCatalogoModal");
+    if (grid) grid.innerHTML = `<p class="col-span-full text-center text-xs text-violet-500 py-8 font-bold">Carregando catálogo completo...</p>`;
+    await carregarCatalogoJSON();
+  }
+  atualizarSelectColecoesCatalogo();
+  renderizarChipsAtrizesCatalogo();
+  renderizarGridCatalogoModal();
+  if ($("inputBuscaCatalogo")) setTimeout(() => $("inputBuscaCatalogo").focus(), 50);
+  if (window.lucide) safeLucide();
+}
+
+function fecharModalBuscarCatalogo() {
+  show("admin");
+}
+
+function aoDigitarBuscaCatalogo() {
+  let val = $("inputBuscaCatalogo") ? $("inputBuscaCatalogo").value : "";
+  if ($("btnLimparBuscaCatalogo")) {
+    $("btnLimparBuscaCatalogo").classList.toggle("hidden", !val.length);
+  }
+  clearTimeout(timerBuscaCatalogo);
+  timerBuscaCatalogo = setTimeout(() => {
+    limiteCatalogoModal = 60;
+    renderizarGridCatalogoModal();
+  }, 120);
+}
+
+function limparBuscaTextoCatalogo() {
+  if ($("inputBuscaCatalogo")) {
+    $("inputBuscaCatalogo").value = "";
+    $("inputBuscaCatalogo").focus();
+  }
+  if ($("btnLimparBuscaCatalogo")) $("btnLimparBuscaCatalogo").classList.add("hidden");
+  limiteCatalogoModal = 60;
+  renderizarGridCatalogoModal();
+}
+
+function filtrarPorAtrizCatalogo(atriz) {
+  atrizFiltroCatalogo = atriz;
+  colecaoFiltroCatalogo = "";
+  limiteCatalogoModal = 60;
+  atualizarSelectColecoesCatalogo();
+  renderizarChipsAtrizesCatalogo();
+  renderizarGridCatalogoModal();
+}
+
+function filtrarPorColecaoCatalogo(colecao) {
+  colecaoFiltroCatalogo = colecao;
+  limiteCatalogoModal = 60;
+  renderizarGridCatalogoModal();
+}
+
+function toggleSecretCatalogo() {
+  apenasSecretCatalogo = !apenasSecretCatalogo;
+  limiteCatalogoModal = 60;
+  atualizarBotaoSecretCatalogo();
+  renderizarGridCatalogoModal();
+}
+
+function atualizarBotaoSecretCatalogo() {
+  let btn = $("btnSecretCatalogo");
+  if (!btn) return;
+  if (apenasSecretCatalogo) {
+    btn.className = "px-3 py-2 rounded-xl text-xs font-extrabold transition flex items-center gap-1.5 bg-amber-400 text-amber-950 shadow-sm border border-amber-500 shrink-0";
+  } else {
+    btn.className = "px-3 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 bg-amber-50 text-amber-700 hover:bg-amber-100 border border-amber-200 shrink-0";
+  }
+}
+
+function limparTodosFiltrosCatalogo() {
+  atrizFiltroCatalogo = "";
+  colecaoFiltroCatalogo = "";
+  apenasSecretCatalogo = false;
+  limiteCatalogoModal = 60;
+  if ($("inputBuscaCatalogo")) $("inputBuscaCatalogo").value = "";
+  if ($("btnLimparBuscaCatalogo")) $("btnLimparBuscaCatalogo").classList.add("hidden");
+  atualizarBotaoSecretCatalogo();
+  atualizarSelectColecoesCatalogo();
+  renderizarChipsAtrizesCatalogo();
+  renderizarGridCatalogoModal();
+}
+
+function atualizarSelectColecoesCatalogo() {
+  let sel = $("selectColecaoCatalogo");
+  if (!sel) return;
+  let base = CATALOGO_SHIISHOPPING.filter(c => cardPertenceAtrizCatalogo(c, atrizFiltroCatalogo));
+  let colecoes = [...new Set(base.map(c => c.item).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  let html = `<option value="">Todas as Coleções / Itens (${colecoes.length})</option>` +
+    colecoes.map(col => `<option value="${esc(col)}" ${col === colecaoFiltroCatalogo ? 'selected' : ''}>${esc(col)}</option>`).join('');
+  sel.innerHTML = html;
+}
+
+function verMaisCatalogoModal() {
+  limiteCatalogoModal += 60;
+  renderizarGridCatalogoModal();
+}
+
+function renderizarChipsAtrizesCatalogo() {
+  let container = $("filtroAtrizesChipsModal");
+  if (!container) return;
+  let atrizesSet = new Set();
+  CATALOGO_SHIISHOPPING.forEach(c => {
+    if (c.atriz) atrizesSet.add(c.atriz);
+    if (Array.isArray(c.integrantes_vinculados)) {
+      c.integrantes_vinculados.forEach(a => { if (a) atrizesSet.add(a); });
+    }
+  });
+  let atrizes = ["Todas", ...Array.from(atrizesSet).sort((a, b) => a.localeCompare(b))];
+  let html = atrizes.map(a => {
+    let ativa = (a === "Todas" && !atrizFiltroCatalogo) || (a === atrizFiltroCatalogo);
+    let nameShow = a === "Todas" ? "Todas" : a.split(" ")[0];
+    return `<button type="button" onclick="filtrarPorAtrizCatalogo('${esc(a === "Todas" ? "" : a)}')" title="${esc(a)}" class="px-2.5 py-1 rounded-xl text-[11px] font-bold transition ${ativa ? 'bg-violet-600 text-white shadow-sm' : 'bg-violet-50 text-violet-700 hover:bg-violet-100'}">${esc(nameShow)}</button>`;
+  }).join('');
+  container.innerHTML = html;
+}
+
+function renderizarGridCatalogoModal() {
+  let grid = $("gridCatalogoModal");
+  let infoEl = $("infoPaginacaoCatalogo");
+  let countEl = $("contadorResultadosCatalogo");
+  if (!grid) return;
+
+  let termoNorm = normalizarTextoCatalogo($("inputBuscaCatalogo") ? $("inputBuscaCatalogo").value : "");
+  let palavras = termoNorm ? termoNorm.split(/\s+/).filter(Boolean) : [];
+
+  let filtrados = CATALOGO_SHIISHOPPING.filter(c => {
+    if (atrizFiltroCatalogo && !cardPertenceAtrizCatalogo(c, atrizFiltroCatalogo)) return false;
+    if (colecaoFiltroCatalogo && c.item !== colecaoFiltroCatalogo) return false;
+    if (apenasSecretCatalogo && !c.eh_secret) return false;
+    if (palavras.length > 0) {
+      let secretTxt = c.eh_secret ? "secret" : "";
+      let integrantesTxt = Array.isArray(c.integrantes_vinculados) ? c.integrantes_vinculados.join(" ") : "";
+      let full = normalizarTextoCatalogo(`${c.atriz || ""} ${integrantesTxt} ${c.item || ""} ${c.versao || ""} ${c.grupo_ou_casal || ""} ${c.codigo_referencia || ""} ${secretTxt}`);
+      if (!palavras.every(p => full.includes(p))) return false;
+    }
+    return true;
+  });
+
+  if (countEl) {
+    countEl.innerHTML = `<span class="font-bold text-violet-700">${filtrados.length}</span> ${filtrados.length === 1 ? 'card encontrado' : 'cards encontrados'}`;
+  }
+
+  let filtrosBox = $("filtrosCatalogoContainer");
+  if (CATALOGO_SHIISHOPPING.length === 0) {
+    if (filtrosBox) filtrosBox.classList.add("hidden");
+    grid.innerHTML = `
+      <div class="col-span-full bg-white rounded-3xl border-2 border-dashed border-violet-200 p-10 text-center max-w-xl mx-auto my-4 shadow-sm">
+        <div class="w-16 h-16 rounded-2xl bg-violet-100 text-violet-600 flex items-center justify-center mx-auto mb-4 text-3xl">📂</div>
+        <h3 class="text-base font-bold text-slate-800 mb-1">Importe seu Catálogo JSON</h3>
+        <p class="text-xs text-slate-500 mb-5">Selecione o arquivo <b>catalogo_cards_gmmtv_com_fotos.json</b> do seu computador para carregar todos os cards e fotos aqui.</p>
+        <label class="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-gradient-to-r from-violet-600 to-sky-500 hover:brightness-105 text-white font-bold text-sm cursor-pointer shadow-md transition">
+          <i data-lucide="upload" class="w-4 h-4"></i> Importar Arquivo JSON
+          <input type="file" accept=".json" onchange="importarJsonCatalogoLocal(this)" class="hidden">
+        </label>
+      </div>`;
+    if (infoEl) infoEl.innerHTML = "";
+    if (countEl) countEl.textContent = "Nenhum catálogo carregado ainda";
+    if (window.lucide) safeLucide();
+    return;
+  }
+  if (filtrosBox) filtrosBox.classList.remove("hidden");
+
+  if (!filtrados.length) {
+    grid.innerHTML = `<div class="col-span-full text-center py-10 bg-white rounded-3xl border border-violet-100">
+      <p class="text-xs text-slate-400 mb-3">Nenhum card encontrado no catálogo para esses filtros.</p>
+      <button type="button" onclick="limparTodosFiltrosCatalogo()" class="px-3 py-1.5 rounded-xl bg-violet-100 hover:bg-violet-200 text-violet-700 font-bold text-xs transition">Limpar Filtros</button>
+    </div>`;
+    if (infoEl) infoEl.innerHTML = "";
+    return;
+  }
+
+  let exibidos = filtrados.slice(0, limiteCatalogoModal);
+  let html = exibidos.map(c => {
+    let fotoCard = c.imagem_base64 || c.foto || (c.imagem && String(c.imagem).startsWith('http') ? c.imagem : '');
+    let badgeSecret = c.eh_secret ? `<span class="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-amber-400 text-amber-950 font-extrabold text-[9px] shadow">✨ SECRET</span>` : '';
+    return `
+    <div onclick="selecionarCardDoCatalogo('${esc(String(c.id))}')" class="bg-violet-50/60 hover:bg-violet-100/80 p-2 rounded-2xl border border-violet-100 cursor-pointer transition flex flex-col justify-between group">
+      <div>
+        <div class="aspect-[3/4] bg-violet-100 rounded-xl overflow-hidden mb-2 border border-violet-200 flex items-center justify-center relative">
+          ${fotoCard ? `<img src="${esc(fotoCard)}" loading="lazy" class="w-full h-full object-cover group-hover:scale-105 transition" onerror="this.onerror=null; this.parentNode.innerHTML='🎴';">` : `<span class="text-2xl">🎴</span>`}
+          ${badgeSecret}
+        </div>
+        <span class="text-[10px] font-bold text-violet-600 block truncate">${esc(c.atriz || '')}</span>
+        <h5 class="text-xs font-bold text-slate-800 leading-tight truncate" title="${esc(c.item || '')}">${esc(c.item || '')}</h5>
+        <span class="text-[10px] text-slate-500 block truncate mt-0.5" title="${esc(c.versao || '')}">${esc(c.versao || '')}</span>
+      </div>
+      <button type="button" class="w-full mt-2 py-1 rounded-lg bg-violet-600 text-white font-bold text-[10px] group-hover:bg-violet-700 transition">Selecionar</button>
+    </div>`;
+  }).join('');
+
+  grid.innerHTML = html;
+
+  if (infoEl) {
+    if (filtrados.length > exibidos.length) {
+      infoEl.innerHTML = `<span class="text-[11px] text-slate-500 mr-2">Mostrando <b>${exibidos.length}</b> de <b>${filtrados.length}</b> cards</span>
+        <button type="button" onclick="verMaisCatalogoModal()" class="px-3 py-1 rounded-xl bg-violet-100 hover:bg-violet-200 text-violet-700 font-bold text-[11px] transition">+ Mostrar mais cards</button>`;
+    } else {
+      infoEl.innerHTML = `<span class="text-[11px] text-slate-400">Mostrando todos os ${filtrados.length} cards encontrados</span>`;
+    }
+  }
+}
+
+function selecionarCardDoCatalogo(cardId) {
+  let card = CATALOGO_SHIISHOPPING.find(c => String(c.id) === String(cardId));
+  if (!card) return;
+
+  if ($("inputBuscaArtistaAdmin")) $("inputBuscaArtistaAdmin").value = card.atriz || "";
+  if ($("pcAtrizSelecionada")) $("pcAtrizSelecionada").value = card.atriz || "";
+
+  if ($("inputBuscaItemAdmin")) $("inputBuscaItemAdmin").value = card.item || "";
+  if ($("pcItemSelecionado")) $("pcItemSelecionado").value = card.item || "";
+
+  if ($("inputBuscaVersaoAdmin")) $("inputBuscaVersaoAdmin").value = card.versao || "";
+  if ($("pcVersaoSelecionada")) $("pcVersaoSelecionada").value = card.versao || "";
+
+  let fotoCard = card.imagem_base64 || card.foto || (card.imagem && String(card.imagem).startsWith('http') ? card.imagem : '');
+  if ($("fotoUrlCatalog")) $("fotoUrlCatalog").value = fotoCard;
+
+  let previewEl = $("previewFotoCatalog");
+  if (previewEl) {
+    let fotoImgHtml = fotoCard ? `<img src="${esc(fotoCard)}" class="w-full h-full object-cover">` : `<span class="text-xl">🎴</span>`;
+    let infoExtra = [card.versao, card.eh_secret ? '✨ SECRET' : '', card.grupo_ou_casal].filter(Boolean).join(' · ');
+    previewEl.innerHTML = `<div class="p-2 rounded-2xl bg-violet-50 border border-violet-200 flex items-center gap-3">
+      <div class="w-12 h-14 bg-violet-100 rounded-xl overflow-hidden shrink-0 border border-violet-200 shadow-sm flex items-center justify-center">
+        ${fotoImgHtml}
+      </div>
+      <div class="flex-1">
+        <span class="text-xs font-bold text-violet-700 block">✨ Card &amp; Foto Selecionados do Catálogo</span>
+        <span class="text-[10px] font-bold text-slate-700 block">${esc(card.atriz || '')} - ${esc(card.item || '')}</span>
+        <span class="text-[9px] text-slate-500 block">${esc(infoExtra)}</span>
+      </div>
+    </div>`;
+    previewEl.classList.remove("hidden");
+  }
+
+  fecharModalBuscarCatalogo();
+  alert(`✨ Card e Foto de ${card.atriz} (${card.item}) selecionados com sucesso! Foto puxada automaticamente.`);
+}
+
+
+// --- EXPORTAR CSV ---
+
+function extrairDetalhesCard(item) {
+  if (!item) return { atriz: "-", item: "-", versao: "-" };
+  let atriz = item.atriz || item.artista || "";
+  let nomeItem = item.item || "";
+  let versao = item.versao || "";
+  let nome = item.nome || "";
+
+  let extractedAtriz = "";
+  let resto = nome.trim();
+  if (resto.includes(" - ")) {
+    let partes = resto.split(" - ");
+    extractedAtriz = partes[0].trim();
+    resto = partes.slice(1).join(" - ").trim();
+  }
+  if (!atriz) atriz = extractedAtriz;
+
+  let extractedItem = resto;
+  let extractedVersao = "";
+  let match = resto.match(/^(.*?)(?:\s*\(([^)]+)\))?$/);
+  if (match) {
+    if (match[1]) extractedItem = match[1].trim();
+    if (match[2]) extractedVersao = match[2].trim();
+  }
+  if (!nomeItem) nomeItem = extractedItem;
+  if (!versao) versao = extractedVersao;
+
+  return {
+    atriz: atriz || "-",
+    item: nomeItem || "-",
+    versao: versao || "-"
+  };
+}
+
+function exportarCSV() {
+  try {
+    let rows = [
+      ["Tipo", "ID / Codigo", "Artista", "Item", "Versao", "Caixa", "Status", "Cliente", "Valor Card (R$)", "Pago Card", "Frete Inter (R$)", "Pago Inter", "Taxa RF (R$)", "Pago Taxa", "Frete Nac (R$)", "Pago Nac", "Total Recebido (R$)", "Custos Internos (R$)", "Lucro (R$)"]
+    ];
+
+    ESTOQUE_GERAL.forEach(item => {
+      let vCard = parseFloat(item.preco || 0);
+      let pCard = item.pagoCard ? "SIM" : "NÃO";
+      let vInter = parseFloat(item.freteInter || 0);
+      let pInter = item.pagoFreteInter ? "SIM" : "NÃO";
+      let vTaxa = parseFloat(item.taxaRf || 0);
+      let pTaxa = item.pagoTaxaRf ? "SIM" : "NÃO";
+      let vNac = parseFloat(item.freteNac || 0);
+      let pNac = item.pagoFreteNac ? "SIM" : "NÃO";
+
+      let totalRecebido = (item.pagoCard ? vCard : 0) + (item.pagoFreteInter ? vInter : 0) + (item.pagoTaxaRf ? vTaxa : 0) + (item.pagoFreteNac ? vNac : 0);
+      let custoCard = COMPROVANTES_INTERNOS.filter(c => c.caixa === item.local || c.cardId === item.id).reduce((acc, curr) => acc + parseFloat(curr.valor || 0), 0);
+      let lucroCard = totalRecebido - custoCard;
+
+      let det = extrairDetalhesCard(item);
+
+      rows.push([
+        "Photocard",
+        item.id || "",
+        det.atriz,
+        det.item,
+        det.versao,
+        item.local || "",
+        item.status || "",
+        getDonoCard(item),
+        vCard.toFixed(2),
+        pCard,
+        vInter.toFixed(2),
+        pInter,
+        vTaxa.toFixed(2),
+        pTaxa,
+        vNac.toFixed(2),
+        pNac,
+        totalRecebido.toFixed(2),
+        custoCard.toFixed(2),
+        lucroCard.toFixed(2)
+      ]);
+    });
+
+    let csvContent = "\uFEFF" + rows.map(e => e.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(";")).join("\n");
+    let blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    let link = document.createElement("a");
+    let url = URL.createObjectURL(blob);
+    link.setAttribute("href", url);
+    link.setAttribute("download", `aiko_gabs_relatorio_${new Date().toISOString().slice(0,10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  } catch(err) {
+    alert("Erro ao gerar CSV: " + err.message);
+  }
 }
 
 function show(id) {
-  ["home", "vitrine", "admin", "joiner"].forEach(s => {
+  ["home", "vitrine", "admin", "joiner", "paginaClientes", "paginaCatalogo"].forEach(s => {
     if ($(s)) $(s).classList.toggle("hidden", s !== id);
   });
   window.scrollTo({ top: 0, behavior: "smooth" });
   if (id === 'vitrine') renderVitrineDisponiveis();
-  lucide.createIcons();
+  if (id === 'paginaClientes') renderPaginaClientes();
+  if (id === 'admin') {
+    popularDropdownsCaixa();
+    renderTabelaAdmin();
+    renderResumoFinanceiro();
+  }
+  if (window.lucide) safeLucide();
 }
 
 if (LOJA.logoUrl) {
@@ -2579,10 +3935,307 @@ if (LOJA.logoUrl) {
   $("logoContainer").innerHTML = `<h1 class="text-4xl sm:text-5xl font-extrabold text-violet-600 drop-shadow-sm">${esc(LOJA.nome)}</h1>`;
 }
 
-$("ano").textContent = new Date().getFullYear();
+if ($("ano")) $("ano").textContent = new Date().getFullYear();
 document.title = LOJA.nome;
 renderVitrineDisponiveis();
-lucide.createIcons();
+if (window.lucide) safeLucide();
+
+
+
+// Ensure key functions and variables are explicitly on window for global access
+if (typeof window !== 'undefined') {
+  window.LOJA = typeof LOJA !== 'undefined' ? LOJA : window.LOJA;
+  window.ESTOQUE_GERAL = typeof ESTOQUE_GERAL !== 'undefined' ? ESTOQUE_GERAL : [];
+  window.HISTORICO_ESTOQUE = typeof HISTORICO_ESTOQUE !== 'undefined' ? HISTORICO_ESTOQUE : [];
+  window.ARQUIVADOS_ESTOQUE = typeof ARQUIVADOS_ESTOQUE !== 'undefined' ? ARQUIVADOS_ESTOQUE : [];
+  window.JOINERS = typeof JOINERS !== 'undefined' ? JOINERS : {};
+  window.COMPROVANTES = typeof COMPROVANTES !== 'undefined' ? COMPROVANTES : [];
+  window.HISTORICO_COMPROVANTES = typeof HISTORICO_COMPROVANTES !== 'undefined' ? HISTORICO_COMPROVANTES : [];
+  window.ARQUIVADOS_COMPROVANTES = typeof ARQUIVADOS_COMPROVANTES !== 'undefined' ? ARQUIVADOS_COMPROVANTES : [];
+  window.HISTORICO_ACOES = typeof HISTORICO_ACOES !== 'undefined' ? HISTORICO_ACOES : [];
+  window.COMPROVANTES_INTERNOS = typeof COMPROVANTES_INTERNOS !== 'undefined' ? COMPROVANTES_INTERNOS : [];
+  window.CAIXAS_PERSONALIZADAS = typeof CAIXAS_PERSONALIZADAS !== 'undefined' ? CAIXAS_PERSONALIZADAS : [];
+  
+  if (typeof safeLucide === 'function') window.safeLucide = safeLucide;
+  if (typeof pertenceAoCliente === 'function') window.pertenceAoCliente = pertenceAoCliente;
+  if (typeof getDonoCard === 'function') window.getDonoCard = getDonoCard;
+  if (typeof extrairDetalhesCard === 'function') window.extrairDetalhesCard = extrairDetalhesCard;
+  if (typeof iniciarSincronizacaoRealtime === 'function') window.iniciarSincronizacaoRealtime = iniciarSincronizacaoRealtime;
+  if (typeof renderVitrineDisponiveis === 'function') window.renderVitrineDisponiveis = renderVitrineDisponiveis;
+  if (typeof renderTabelaAdmin === 'function') window.renderTabelaAdmin = renderTabelaAdmin;
+  if (typeof renderPaginaClientes === 'function') window.renderPaginaClientes = renderPaginaClientes;
+  if (typeof exportarCSV === 'function') window.exportarCSV = exportarCSV;
+  if (typeof show === 'function') window.show = show;
+  if (typeof abrirModalCadastrarCliente === 'function') window.abrirModalCadastrarCliente = abrirModalCadastrarCliente;
+  
+  if (typeof carregarCatalogoJSON === 'function') window.carregarCatalogoJSON = carregarCatalogoJSON;
+  
+  if (typeof adicionarLinhaItemCI === 'function') window.adicionarLinhaItemCI = adicionarLinhaItemCI;
+  if (typeof editarPrecosCustoInterno === 'function') window.editarPrecosCustoInterno = editarPrecosCustoInterno;
+  if (typeof carregarCatalogoJSON === 'function') window.carregarCatalogoJSON = carregarCatalogoJSON;
+  if (typeof abrirModalBuscarCatalogo === 'function') window.abrirModalBuscarCatalogo = abrirModalBuscarCatalogo;
+
+
+  if (typeof fecharModalBuscarCatalogo === 'function') window.fecharModalBuscarCatalogo = fecharModalBuscarCatalogo;
+  if (typeof selecionarCardDoCatalogo === 'function') window.selecionarCardDoCatalogo = selecionarCardDoCatalogo;
+  if (typeof aoDigitarBuscaCatalogo === 'function') window.aoDigitarBuscaCatalogo = aoDigitarBuscaCatalogo;
+  if (typeof limparBuscaTextoCatalogo === 'function') window.limparBuscaTextoCatalogo = limparBuscaTextoCatalogo;
+  if (typeof filtrarPorColecaoCatalogo === 'function') window.filtrarPorColecaoCatalogo = filtrarPorColecaoCatalogo;
+  if (typeof toggleSecretCatalogo === 'function') window.toggleSecretCatalogo = toggleSecretCatalogo;
+  if (typeof limparTodosFiltrosCatalogo === 'function') window.limparTodosFiltrosCatalogo = limparTodosFiltrosCatalogo;
+  if (typeof verMaisCatalogoModal === 'function') window.verMaisCatalogoModal = verMaisCatalogoModal;
+  if (typeof importarJsonCatalogoLocal === 'function') window.importarJsonCatalogoLocal = importarJsonCatalogoLocal;
+  if (typeof verMaisCatalogoModal === "function") window.verMaisCatalogoModal = verMaisCatalogoModal;
+  if (typeof importarJsonCatalogoLocal === "function") window.importarJsonCatalogoLocal = importarJsonCatalogoLocal;
+  if (typeof CATALOGO_SHIISHOPPING !== 'undefined') window.CATALOGO_SHIISHOPPING = CATALOGO_SHIISHOPPING;
+  if (typeof fecharModalCadastrarCliente === 'function') window.fecharModalCadastrarCliente = fecharModalCadastrarCliente;
+  if (typeof salvarNovoClienteModal === 'function') window.salvarNovoClienteModal = salvarNovoClienteModal;
+}
+
+
+  if (typeof renderVitrineDisponiveis === 'function') window.renderVitrineDisponiveis = renderVitrineDisponiveis;
+  if (typeof renderTabelaAdmin === 'function') window.renderTabelaAdmin = renderTabelaAdmin;
+  if (typeof renderPaginaClientes === 'function') window.renderPaginaClientes = renderPaginaClientes;
+  if (typeof renderResumoFinanceiro === 'function') window.renderResumoFinanceiro = renderResumoFinanceiro;
+  if (typeof renderizarControleInterno === 'function') window.renderizarControleInterno = renderizarControleInterno;
+  if (typeof abrirModalControleInterno === 'function') window.abrirModalControleInterno = abrirModalControleInterno;
+  if (typeof fecharModalControleInterno === 'function') window.fecharModalControleInterno = fecharModalControleInterno;
+  if (typeof salvarCustoInterno === 'function') window.salvarCustoInterno = salvarCustoInterno;
+  if (typeof renderizarCheckboxesCardsCI === 'function') window.renderizarCheckboxesCardsCI = renderizarCheckboxesCardsCI;
+  if (typeof toggleCardCI === 'function') window.toggleCardCI = toggleCardCI;
+  if (typeof atualizarLucroCardCI === 'function') window.atualizarLucroCardCI = atualizarLucroCardCI;
+  if (typeof recalcularTotalAutoCI === 'function') window.recalcularTotalAutoCI = recalcularTotalAutoCI;
+
+  if (typeof exportarCSV === 'function') window.exportarCSV = exportarCSV;
+  if (typeof show === 'function') window.show = show;
+  if (typeof abrirModalCadastrarCliente === 'function') window.abrirModalCadastrarCliente = abrirModalCadastrarCliente;
+  
+  if (typeof carregarCatalogoJSON === 'function') window.carregarCatalogoJSON = carregarCatalogoJSON;
+  
+  if (typeof adicionarLinhaItemCI === 'function') window.adicionarLinhaItemCI = adicionarLinhaItemCI;
+  if (typeof editarPrecosCustoInterno === 'function') window.editarPrecosCustoInterno = editarPrecosCustoInterno;
+  if (typeof carregarCatalogoJSON === 'function') window.carregarCatalogoJSON = carregarCatalogoJSON;
+  if (typeof abrirModalBuscarCatalogo === 'function') window.abrirModalBuscarCatalogo = abrirModalBuscarCatalogo;
+
+
+  if (typeof fecharModalBuscarCatalogo === 'function') window.fecharModalBuscarCatalogo = fecharModalBuscarCatalogo;
+  if (typeof selecionarCardDoCatalogo === 'function') window.selecionarCardDoCatalogo = selecionarCardDoCatalogo;
+  if (typeof verMaisCatalogoModal === "function") window.verMaisCatalogoModal = verMaisCatalogoModal;
+  if (typeof importarJsonCatalogoLocal === "function") window.importarJsonCatalogoLocal = importarJsonCatalogoLocal;
+  if (typeof CATALOGO_SHIISHOPPING !== 'undefined') window.CATALOGO_SHIISHOPPING = CATALOGO_SHIISHOPPING;
+  if (typeof fecharModalCadastrarCliente === 'function') window.fecharModalCadastrarCliente = fecharModalCadastrarCliente;
+  if (typeof salvarNovoClienteModal === 'function') window.salvarNovoClienteModal = salvarNovoClienteModal;
+
+
+document.addEventListener("keydown", function(e) {
+  if (e.key !== "Escape") return;
+  const modais = [
+    ["modalZoom", "fecharZoom"],
+    ["modalComprovante", "fecharModalComprovante"],
+    ["modalControleInterno", "fecharModalControleInterno"],
+    ["modalCadastrarCliente", "fecharModalCadastrarCliente"],
+    ["modalEditarPC", "fecharModalEditar"],
+    ["modalHistoricoAcoes", "fecharModalHistoricoAcoes"],
+    ["modalCardsHistorico", "fecharModalCardsHistorico"],
+    ["modalComprovantesAdmin", "fecharModalComprovantesAdmin"],
+    ["modalHistoricoComprovantes", "fecharModalHistoricoComprovantes"],
+    ["modalArquivadosComprovantes", "fecharModalArquivadosComprovantes"],
+    ["modalCaixasConfig", "fecharModalCaixasConfig"],
+    ["modalVersoesConfig", "fecharModalVersoesConfig"],
+    ["modalArtistasConfig", "fecharModalArtistasConfig"],
+    ["modalItensConfig", "fecharModalItensConfig"],
+    ["modalMotivoRejeicao", "fecharModalMotivoRejeicao"]
+  ];
+  for (const [id, fnName] of modais) {
+    const el = document.getElementById(id);
+    if (el && !el.classList.contains("hidden")) {
+      if (typeof window[fnName] === "function") window[fnName]();
+      else el.classList.add("hidden");
+      return;
+    }
+  }
+  const pagCat = document.getElementById("paginaCatalogo");
+  if (pagCat && !pagCat.classList.contains("hidden")) {
+    fecharModalBuscarCatalogo();
+  }
+});
 </script>
-</body>
+
+  <!-- MODAL GERENCIAR CAIXAS PERSONALIZADAS -->
+  <div id="modalCaixasConfig" class="hidden fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-violet-100 fade max-h-[90vh] overflow-y-auto">
+      <div class="flex justify-between items-center mb-4">
+        <h3 class="font-bold text-lg text-violet-700 flex items-center gap-2">
+          <i data-lucide="box" class="w-5 h-5"></i> Personalizar Nomes das Caixas
+        </h3>
+        <button onclick="fecharModalCaixasConfig()" class="text-slate-400 hover:text-slate-600 font-bold text-xl">&times;</button>
+      </div>
+      <p class="text-xs text-slate-500 mb-4">Crie, edite e organize os nomes das caixas usadas no estoque.</p>
+
+      <div class="flex gap-2 mb-4">
+        <input id="novaCaixaInput" placeholder="Ex: Caixa 6 (Lote Coreia)" class="flex-1 px-3 py-2 rounded-xl bg-violet-50 border border-violet-200 text-xs focus:outline-none focus:ring-2 focus:ring-violet-300">
+        <button onclick="adicionarCaixaPersonalizada()" class="px-4 py-2 rounded-xl bg-violet-600 text-white font-bold text-xs hover:bg-violet-700 transition">Adicionar</button>
+      </div>
+
+      <div id="listaCaixasConfigs" class="flex flex-wrap gap-2 mb-4 p-1"></div>
+
+      <div class="mt-4 pt-3 border-t border-violet-100 flex justify-end">
+        <button onclick="fecharModalCaixasConfig()" class="px-4 py-2 bg-slate-100 text-slate-600 rounded-xl text-xs font-bold hover:bg-slate-200 transition">Concluído</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL CONTROLE INTERNO AIKO & GABS -->
+  <div id="modalControleInterno" class="hidden fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-2xl w-full p-6 shadow-2xl border border-violet-100 fade max-h-[90vh] overflow-y-auto">
+      <div class="flex justify-between items-center mb-4">
+        <h3 class="font-bold text-lg text-purple-700 flex items-center gap-2">
+          <i data-lucide="calculator" class="w-5 h-5"></i> Controle Interno Aiko & Gabs
+        </h3>
+        <button onclick="fecharModalControleInterno()" class="text-slate-400 hover:text-slate-600 font-bold text-xl">&times;</button>
+      </div>
+
+      <!-- Formulário de lançamento de custos internos -->
+      <div class="bg-purple-50/50 p-4 rounded-2xl border border-purple-100 mb-6 space-y-3">
+        <h4 class="font-bold text-xs text-purple-800 uppercase tracking-wide flex items-center gap-1.5">
+          <i data-lucide="plus-circle" class="w-4 h-4"></i> Registrar Novo Custo ou Compra Interna
+        </h4>
+        
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="text-[11px] font-bold text-slate-600 block mb-1">Descrição do Custo / Compra *</label>
+            <input id="ciDescricao" placeholder="Ex: Frete Lote Coreia ou Photocard Milk" class="w-full px-3 py-2 rounded-xl bg-white border border-violet-200 text-xs">
+          </div>
+          <div>
+            <label class="text-[11px] font-bold text-slate-600 block mb-1">Valor do Custo (R$) *</label>
+            <input id="ciValor" type="number" step="0.01" placeholder="0.00" class="w-full px-3 py-2 rounded-xl bg-white border border-violet-200 text-xs">
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="text-[11px] font-bold text-slate-600 block mb-1">Tipo de Operação</label>
+            <select id="ciTipo" class="w-full px-3 py-2 rounded-xl bg-white border border-violet-200 text-xs">
+              <option value="Frete Lote">Frete Lote</option>
+              <option value="Taxa Importação">Taxa Importação / Receita Federal</option>
+              <option value="Compra de Card (Estoque)">Compra de Card (Estoque / Joiner)</option>
+              <option value="Compra de Card Pessoal (Aiko)">Compra de Card Pessoal (Aiko)</option>
+              <option value="Compra de Card Pessoal (Gabs)">Compra de Card Pessoal (Gabs)</option>
+              <option value="Material / Embalagem">Material / Embalagem</option>
+              <option value="Outros">Outros</option>
+            </select>
+          </div>
+          <div>
+            <label class="text-[11px] font-bold text-slate-600 block mb-1">Caixa / Lote Vinculado</label>
+            <select id="ciCaixaSelect" class="w-full px-3 py-2 rounded-xl bg-white border border-violet-200 text-xs"></select>
+          </div>
+          <div>
+            <label class="text-[11px] font-bold text-slate-600 block mb-1">Tirado do Bolso Por *</label>
+            <select id="ciLancadoPor" class="w-full px-3 py-2 rounded-xl bg-white border border-violet-200 text-xs font-bold text-purple-700">
+              <option value="Aiko">Aiko</option>
+              <option value="Gabs">Gabs</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label class="text-[11px] font-bold text-slate-600 block mb-1">Foto do Comprovante / Recibo (Obrigatório) *</label>
+          <input id="ciComprovanteInput" type="file" accept="image/*,.pdf" class="w-full px-3 py-1.5 rounded-xl bg-white border border-violet-200 text-xs">
+        </div>
+
+        <button onclick="salvarCustoInterno()" class="w-full py-2.5 rounded-xl bg-purple-600 text-white font-bold text-xs hover:bg-purple-700 transition shadow-sm flex items-center justify-center gap-1.5">
+          <i data-lucide="check-circle" class="w-4 h-4"></i> Salvar Custo e Comprovante Interno
+        </button>
+      </div>
+
+      <!-- Resumo do Controle Interno -->
+      <div id="resumoControleInternoCard" class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6"></div>
+
+      <!-- Galeria / Lista Visual de Comprovantes Internos -->
+      <div class="space-y-3">
+        <h4 class="font-bold text-xs text-purple-800 uppercase tracking-wide flex items-center gap-1.5">
+          <i data-lucide="receipt" class="w-4 h-4"></i> Comprovantes e Custos Registrados
+        </h4>
+        <div id="tabelaCustosInternos" class="max-h-80 overflow-y-auto space-y-3 pr-1"></div>
+      </div>
+
+      <div class="mt-6 pt-4 border-t border-violet-100 flex justify-end">
+        <button onclick="fecharModalControleInterno()" class="px-4 py-2 bg-slate-100 text-slate-600 rounded-xl text-xs font-bold hover:bg-slate-200 transition">Fechar</button>
+      </div>
+    </div>
+  </div>
+
+<!-- MODAL CADASTRAR CLIENTE (RÁPIDO) -->
+  <div id="modalCadastrarCliente" class="hidden fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-violet-100 fade">
+      <div class="flex justify-between items-center mb-4">
+        <h3 class="font-bold text-lg text-emerald-700 flex items-center gap-2">
+          <i data-lucide="user-plus" class="w-5 h-5"></i> Cadastrar Nova Cliente
+        </h3>
+        <button onclick="fecharModalCadastrarCliente()" class="text-slate-400 hover:text-slate-600 font-bold text-xl">&times;</button>
+      </div>
+      <div class="space-y-3">
+        <div>
+          <label class="text-xs font-bold text-slate-500">Usuário (@) *</label>
+          <input id="modalNovoUser" placeholder="ex: camily ou @camily" class="w-full px-3 py-2 rounded-xl bg-violet-50 border border-violet-200 text-xs focus:outline-none focus:ring-2 focus:ring-violet-300 mt-1">
+        </div>
+        <div>
+          <label class="text-xs font-bold text-slate-500">Nome Completo *</label>
+          <input id="modalNovoNome" placeholder="Nome da cliente" class="w-full px-3 py-2 rounded-xl bg-violet-50 border border-violet-200 text-xs focus:outline-none focus:ring-2 focus:ring-violet-300 mt-1">
+        </div>
+        <div>
+          <label class="text-xs font-bold text-slate-500">WhatsApp (com DDD)</label>
+          <input id="modalNovoWpp" placeholder="11999999999" class="w-full px-3 py-2 rounded-xl bg-violet-50 border border-violet-200 text-xs focus:outline-none focus:ring-2 focus:ring-violet-300 mt-1">
+        </div>
+        <div>
+          <label class="text-xs font-bold text-slate-500">Senha de Acesso *</label>
+          <input id="modalNovaSenha" placeholder="Senha da cliente" class="w-full px-3 py-2 rounded-xl bg-violet-50 border border-violet-200 text-xs focus:outline-none focus:ring-2 focus:ring-violet-300 mt-1">
+        </div>
+        <div class="pt-2">
+          <button onclick="salvarNovoClienteModal()" class="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 transition shadow-sm">
+            Salvar Cliente
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+
+<!-- MODAL CADASTRO DE NOVA CLIENTE -->
+<div id="modalCadastrarCliente" class="hidden fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+  <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-violet-100 fade">
+    <div class="flex justify-between items-center mb-4">
+      <h3 class="font-bold text-lg text-violet-700 flex items-center gap-2">
+        <i data-lucide="user-plus" class="w-5 h-5"></i> Cadastrar Nova Cliente
+      </h3>
+      <button type="button" onclick="fecharModalCadastrarCliente()" class="text-slate-400 hover:text-slate-600 font-bold text-xl">&times;</button>
+    </div>
+    <div class="space-y-3">
+      <div>
+        <label class="text-xs font-bold text-slate-500">Usuário (@) *</label>
+        <input id="modalNovoUser" placeholder="ex: camily ou @camily" class="w-full px-3 py-2 rounded-xl bg-violet-50 border border-violet-200 text-xs focus:outline-none focus:ring-2 focus:ring-violet-300 mt-1">
+      </div>
+      <div>
+        <label class="text-xs font-bold text-slate-500">Nome Completo *</label>
+        <input id="modalNovoNome" placeholder="Nome da cliente" class="w-full px-3 py-2 rounded-xl bg-violet-50 border border-violet-200 text-xs focus:outline-none focus:ring-2 focus:ring-violet-300 mt-1">
+      </div>
+      <div>
+        <label class="text-xs font-bold text-slate-500">WhatsApp (com DDD)</label>
+        <input id="modalNovoWpp" placeholder="11999999999" class="w-full px-3 py-2 rounded-xl bg-violet-50 border border-violet-200 text-xs focus:outline-none focus:ring-2 focus:ring-violet-300 mt-1">
+      </div>
+      <div>
+        <label class="text-xs font-bold text-slate-500">Senha de Acesso *</label>
+        <input id="modalNovaSenha" placeholder="Senha da cliente" class="w-full px-3 py-2 rounded-xl bg-violet-50 border border-violet-200 text-xs focus:outline-none focus:ring-2 focus:ring-violet-300 mt-1">
+      </div>
+      <div class="pt-2">
+        <button onclick="salvarNovoClienteModal()" class="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 transition shadow-sm">
+          Salvar Cliente
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+  </body>
 </html>

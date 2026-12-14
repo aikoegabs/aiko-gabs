@@ -21,6 +21,7 @@
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
   import { getFirestore, collection, getDocs, setDoc, doc, deleteDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+  import { getAuth, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
 
   const firebaseConfig = {
     apiKey: "AIzaSyBHBynTrX2aSD_kl_un3SFeNQ3T0ZKfjhM",
@@ -35,6 +36,9 @@
   const db = getFirestore(app);
 
   window.db = db;
+  window.auth = getAuth(app);
+  window.signInWithEmailAndPassword = signInWithEmailAndPassword;
+  window.signOut = signOut;
   window.colEstoque = collection(db, "estoque");
   window.colHistoricoEstoque = collection(db, "historico_estoque");
   window.colArquivadosEstoque = collection(db, "arquivados_estoque");
@@ -64,27 +68,29 @@ if (document.readyState === "loading") {
 
 <script>
 
+
+// --- BUSCA INTELIGENTE (PALAVRAS INDEPENDENTES E SEM ACENTO) ---
+function normalizarBuscaTexto(txt) {
+  return String(txt || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+function correspondeBuscaPalavras(termo, ...campos) {
+  const termoNorm = normalizarBuscaTexto(termo);
+  if (!termoNorm) return true;
+  const palavras = termoNorm.split(/\s+/).filter(Boolean);
+  if (!palavras.length) return true;
+  const textoCompleto = normalizarBuscaTexto(campos.filter(v => v !== null && v !== undefined).join(" "));
+  return palavras.every(p => textoCompleto.includes(p));
+}
+
 function safeLucide() {
   if (typeof window !== 'undefined' && window.lucide && typeof window.lucide.createIcons === 'function') {
     try { window.lucide.createIcons(); } catch(e) {}
   }
-}
-
-function pertenceAoCliente(item, clientKey) {
-  if (!item || !clientKey) return false;
-  let target = clientKey.toLowerCase().replace(/^@/, '');
-  let st = (item.status || '').toLowerCase().replace(/^@/, '');
-  let cli = (item.cliente || '').toLowerCase().replace(/^@/, '');
-  return st === target || cli === target;
-}
-
-function getDonoCard(item) {
-  if (!item) return "Disponível";
-  let st = item.status || "";
-  let cli = item.cliente || "";
-  if (st && st !== "disponivel" && st !== "standby" && st !== "arquivado") return st.startsWith("@") ? st : "@" + st;
-  if (cli && cli !== "disponivel" && cli !== "standby" && cli !== "arquivado") return cli.startsWith("@") ? cli : "@" + cli;
-  return "Disponível";
 }
 
 const LOJA = {
@@ -103,6 +109,18 @@ let HISTORICO_COMPROVANTES = [];
 let ARQUIVADOS_COMPROVANTES = [];
 let HISTORICO_ACOES = [];
 let ADMIN_LOGADO = ""; // 'Aiko' ou 'Gabs'
+let adminEscolhidoLogin = "Aiko";
+
+// 🔐 Cada admin tem um "e-mail interno" no Firebase Authentication (não precisa existir de verdade).
+// A SENHA não fica no código: fica guardada com segurança no Firebase.
+const ADMINS = {
+  "Aiko": "aiko@aikoegabs.com",
+  "Gabs": "gabs@aikoegabs.com"
+};
+function nomeAdminPorEmail(email) {
+  const e = String(email || "").toLowerCase();
+  return Object.keys(ADMINS).find(n => ADMINS[n].toLowerCase() === e) || "";
+}
 
 let CAIXAS_PERSONALIZADAS = ["Geral", "Caixa 1", "Caixa 2", "Caixa 3", "Caixa 4", "Caixa 5"];
 let COMPROVANTES_INTERNOS = [];
@@ -132,15 +150,7 @@ function iniciarSincronizacaoRealtime() {
     if ($('joiner') && !$('joiner').classList.contains('hidden') && typeof renderizarConteudoCliente === 'function') renderizarConteudoCliente();
   });
 
-  window.onSnapshot(window.colHistoricoEstoque, (snapshot) => {
-    HISTORICO_ESTOQUE = [];
-    snapshot.forEach((doc) => { HISTORICO_ESTOQUE.push({ id: doc.id, ...doc.data() }); });
-  });
 
-  window.onSnapshot(window.colArquivadosEstoque, (snapshot) => {
-    ARQUIVADOS_ESTOQUE = [];
-    snapshot.forEach((doc) => { ARQUIVADOS_ESTOQUE.push({ id: doc.id, ...doc.data() }); });
-  });
 
   window.onSnapshot(window.colJoiners, (snapshot) => {
     JOINERS = {};
@@ -148,25 +158,9 @@ function iniciarSincronizacaoRealtime() {
     if ($('admin') && !$('admin').classList.contains('hidden')) renderTabelaAdmin();
   });
 
-  window.onSnapshot(window.colComprovantes, (snapshot) => {
-    COMPROVANTES = [];
-    snapshot.forEach((doc) => { COMPROVANTES.push({ id: doc.id, ...doc.data() }); });
-  });
 
-  window.onSnapshot(window.colHistoricoComprovantes, (snapshot) => {
-    HISTORICO_COMPROVANTES = [];
-    snapshot.forEach((doc) => { HISTORICO_COMPROVANTES.push({ id: doc.id, ...doc.data() }); });
-  });
 
-  window.onSnapshot(window.colArquivadosComprovantes, (snapshot) => {
-    ARQUIVADOS_COMPROVANTES = [];
-    snapshot.forEach((doc) => { ARQUIVADOS_COMPROVANTES.push({ id: doc.id, ...doc.data() }); });
-  });
 
-  window.onSnapshot(window.colHistoricoAcoes, (snapshot) => {
-    HISTORICO_ACOES = [];
-    snapshot.forEach((doc) => { HISTORICO_ACOES.push({ id: doc.id, ...doc.data() }); });
-  });
 
   window.onSnapshot(window.doc(window.db, "configuracoes", "status"), (docSnap) => {
     if (docSnap.exists() && docSnap.data().lista) {
@@ -196,13 +190,6 @@ function iniciarSincronizacaoRealtime() {
     }
   });
 
-  window.onSnapshot(window.colComprovantesInternos || window.collection(window.db, "comprovantes_internos"), (snapshot) => {
-    COMPROVANTES_INTERNOS = [];
-    if (snapshot && snapshot.forEach) {
-      snapshot.forEach((doc) => { COMPROVANTES_INTERNOS.push({ id: doc.id, ...doc.data() }); });
-    }
-    if ($('admin') && !$('admin').classList.contains('hidden')) renderResumoFinanceiro();
-  });
 
 
   window.onSnapshot(window.doc(window.db, "configuracoes", "versoes"), (docSnap) => {
@@ -211,6 +198,61 @@ function iniciarSincronizacaoRealtime() {
       renderizarGerenciadorVersoes();
     }
   });
+}
+
+// 🔒 Listeners que só as admins podem ler (as regras do Firestore bloqueiam para o resto)
+let _unsubsAdmin = [];
+function iniciarSincronizacaoAdmin() {
+  if (!window.db || _unsubsAdmin.length) return;
+  _unsubsAdmin.push(window.onSnapshot(window.colHistoricoEstoque, (snapshot) => {
+    HISTORICO_ESTOQUE = [];
+    snapshot.forEach((doc) => { HISTORICO_ESTOQUE.push({ id: doc.id, ...doc.data() }); });
+  }));
+
+  _unsubsAdmin.push(window.onSnapshot(window.colArquivadosEstoque, (snapshot) => {
+    ARQUIVADOS_ESTOQUE = [];
+    snapshot.forEach((doc) => { ARQUIVADOS_ESTOQUE.push({ id: doc.id, ...doc.data() }); });
+  }));
+
+  _unsubsAdmin.push(window.onSnapshot(window.colComprovantes, (snapshot) => {
+    COMPROVANTES = [];
+    snapshot.forEach((doc) => { COMPROVANTES.push({ id: doc.id, ...doc.data() }); });
+  }));
+
+  _unsubsAdmin.push(window.onSnapshot(window.colHistoricoComprovantes, (snapshot) => {
+    HISTORICO_COMPROVANTES = [];
+    snapshot.forEach((doc) => { HISTORICO_COMPROVANTES.push({ id: doc.id, ...doc.data() }); });
+  }));
+
+  _unsubsAdmin.push(window.onSnapshot(window.colArquivadosComprovantes, (snapshot) => {
+    ARQUIVADOS_COMPROVANTES = [];
+    snapshot.forEach((doc) => { ARQUIVADOS_COMPROVANTES.push({ id: doc.id, ...doc.data() }); });
+  }));
+
+  _unsubsAdmin.push(window.onSnapshot(window.colHistoricoAcoes, (snapshot) => {
+    HISTORICO_ACOES = [];
+    snapshot.forEach((doc) => { HISTORICO_ACOES.push({ id: doc.id, ...doc.data() }); });
+  }));
+
+  _unsubsAdmin.push(window.onSnapshot(window.colComprovantesInternos || window.collection(window.db, "comprovantes_internos"), (snapshot) => {
+    COMPROVANTES_INTERNOS = [];
+    if (snapshot && snapshot.forEach) {
+      snapshot.forEach((doc) => { COMPROVANTES_INTERNOS.push({ id: doc.id, ...doc.data() }); });
+    }
+    if ($('admin') && !$('admin').classList.contains('hidden')) renderResumoFinanceiro();
+  }));
+}
+
+function pararSincronizacaoAdmin() {
+  _unsubsAdmin.forEach(fn => { try { fn(); } catch (e) {} });
+  _unsubsAdmin = [];
+  HISTORICO_ESTOQUE = [];
+  ARQUIVADOS_ESTOQUE = [];
+  COMPROVANTES = [];
+  HISTORICO_COMPROVANTES = [];
+  ARQUIVADOS_COMPROVANTES = [];
+  HISTORICO_ACOES = [];
+  COMPROVANTES_INTERNOS = [];
 }
 </script>
 <!-- ===================================================== -->
@@ -342,6 +384,7 @@ function iniciarSincronizacaoRealtime() {
 
             <div class="mt-4 pt-3 border-t border-violet-100 flex gap-2">
               <button onclick="aplicarFiltroExcel()" class="flex-1 py-2 rounded-xl bg-violet-500 text-white font-bold text-xs hover:bg-violet-600 transition">Aplicar Filtros</button>
+              <button onclick="resetarFiltroExcel()" class="px-3 py-2 rounded-xl bg-rose-50 text-rose-600 border border-rose-200 font-bold text-xs hover:bg-rose-100 transition">Limpar</button>
               <button onclick="fecharDropdownFiltroExcel()" class="px-3 py-2 rounded-xl bg-slate-100 text-slate-600 font-bold text-xs hover:bg-slate-200 transition">Fechar</button>
             </div>
           </div>
@@ -365,7 +408,7 @@ function iniciarSincronizacaoRealtime() {
   <!-- PAINEL ADMIN -->
   <section id="admin" class="hidden fade">
     <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
-      <button onclick="show('home')" class="back mb-0"><i data-lucide="arrow-left" class="w-4 h-4"></i> Sair do Admin</button>
+      <button onclick="sairDoAdmin()" class="back mb-0"><i data-lucide="arrow-left" class="w-4 h-4"></i> Sair do Admin</button>
       <div class="flex items-center gap-2 flex-wrap">
         <span id="badgeAdminLogada" class="px-3 py-1.5 rounded-xl bg-violet-100 text-violet-700 text-xs font-extrabold"></span>
         <button onclick="abrirModalComprovantesAdmin()" class="inline-flex items-center gap-2 px-3 py-2 rounded-2xl bg-sky-100 text-sky-700 text-xs font-bold hover:bg-sky-200 transition shadow-sm">
@@ -618,6 +661,27 @@ function iniciarSincronizacaoRealtime() {
     <div id="containerAreaCliente" class="mt-6"></div>
   </section>
 
+  <!-- PÁGINA DEDICADA DE PROOFS PARA O JOINER -->
+  <section id="paginaProofsJoiner" class="hidden fade w-full space-y-5">
+    <div class="flex flex-wrap items-center justify-between gap-3 bg-white p-5 rounded-3xl border border-pink-100 shadow-md shadow-pink-100/50">
+      <div>
+        <h2 class="text-2xl font-bold text-pink-600 flex items-center gap-2">
+          <i data-lucide="camera" class="w-6 h-6 text-pink-500"></i> Proofs dos Meus Cards
+        </h2>
+        <p class="text-xs text-slate-500 mt-0.5">Acompanhe as fotos de comprovação de cada etapa: <b>1. Seller (Tailândia)</b> ➔ <b>2. Warehouse</b> ➔ <b>3. Brasil (Aiko &amp; Gabs)</b>.</p>
+      </div>
+      <button onclick="fecharPaginaProofsJoiner()" class="px-4 py-2.5 rounded-2xl bg-violet-100 text-violet-700 font-bold text-xs hover:bg-violet-200 transition flex items-center gap-1.5 shadow-sm">
+        <i data-lucide="arrow-left" class="w-4 h-4"></i> Voltar para Meus Pedidos
+      </button>
+    </div>
+
+    <div class="bg-white p-4 rounded-3xl border border-violet-100 shadow-sm">
+      <input id="inputBuscaProofsJoiner" oninput="renderizarPaginaProofsJoiner()" placeholder="Pesquisar por nome do card ou caixa..." class="w-full px-4 py-2.5 rounded-2xl bg-violet-50 border border-violet-200 text-xs focus:outline-none focus:ring-2 focus:ring-pink-300">
+    </div>
+
+    <div id="listaProofsJoiner" class="space-y-3"></div>
+  </section>
+
 
   <!-- PÁGINA INTEIRA DE GESTÃO COMPLETA DE CLIENTES & JOINERS -->
   <section id="paginaClientes" class="hidden fade w-full space-y-6">
@@ -639,16 +703,9 @@ function iniciarSincronizacaoRealtime() {
     </div>
 
     <!-- Search bar -->
-    <div class="bg-white p-4 rounded-3xl border border-violet-100 shadow-sm flex flex-wrap items-center justify-between gap-4">
-      
-      <div class="flex items-center gap-2">
-        <button onclick="abrirModalCadastrarCliente()" class="px-4 py-2.5 rounded-2xl bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 transition flex items-center gap-1.5 shadow-sm">
-          <i data-lucide="user-plus" class="w-4 h-4"></i> + Cadastrar Nova Cliente
-        </button>
-      </div>
-
-      <div class="w-full sm:w-80">
-        <input id="inputBuscaPaginaClientes" oninput="renderPaginaClientes()" placeholder="Pesquisar por usuario (@), nome, WhatsApp ou senha..." class="w-full px-4 py-2.5 rounded-2xl bg-violet-50 border border-violet-200 text-xs focus:outline-none focus:ring-2 focus:ring-violet-300">
+    <div class="bg-white p-4 rounded-3xl border border-violet-100 shadow-sm flex flex-wrap items-center justify-end gap-4">
+      <div class="w-full sm:w-96">
+        <input id="inputBuscaPaginaClientes" oninput="renderPaginaClientes()" placeholder="Pesquisar por usuário (@), nome, WhatsApp, senha ou card..." class="w-full px-4 py-2.5 rounded-2xl bg-violet-50 border border-violet-200 text-xs focus:outline-none focus:ring-2 focus:ring-violet-300">
       </div>
     </div>
 
@@ -756,7 +813,7 @@ function iniciarSincronizacaoRealtime() {
     <div class="bg-white p-4 rounded-3xl border border-violet-100 shadow-sm space-y-3">
       <div class="flex flex-col sm:flex-row gap-2.5">
         <div class="relative flex-1">
-          <input id="inputBuscaProofs" oninput="renderizarPaginaProofs()" placeholder="Buscar por nome do card, @joiner ou caixa..." class="w-full pl-4 pr-9 py-2.5 rounded-2xl bg-violet-50 border border-violet-200 text-xs focus:outline-none focus:ring-2 focus:ring-pink-300">
+          <input id="inputBuscaProofs" oninput="renderizarPaginaProofs()" placeholder="Buscar por card, artista, versão, @joiner, nome da cliente, caixa ou status..." class="w-full pl-4 pr-9 py-2.5 rounded-2xl bg-violet-50 border border-violet-200 text-xs focus:outline-none focus:ring-2 focus:ring-pink-300">
           <button type="button" onclick="limparFiltroCardProofs()" id="btnLimparBuscaProofs" class="hidden absolute right-2.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-violet-200 hover:bg-violet-300 text-violet-800 text-xs font-bold flex items-center justify-center">&times;</button>
         </div>
         <select id="filtroCaixaProofs" onchange="renderizarPaginaProofs()" class="sm:w-56 px-3 py-2.5 rounded-2xl bg-violet-50 border border-violet-200 text-xs font-bold text-slate-700">
@@ -771,6 +828,19 @@ function iniciarSincronizacaoRealtime() {
         <button type="button" onclick="mudarFiltroEtapaProof('falta_brasil')" data-fproof="falta_brasil" class="btn-fproof px-3 py-1.5 rounded-xl text-xs font-bold bg-violet-50 text-violet-700 hover:bg-violet-100">⏳ Falta Brasil</button>
         <button type="button" onclick="mudarFiltroEtapaProof('nao_teve')" data-fproof="nao_teve" class="btn-fproof px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-50 text-amber-700 hover:bg-amber-100">🚫 Com "Não teve"</button>
         <button type="button" onclick="mudarFiltroEtapaProof('completos')" data-fproof="completos" class="btn-fproof px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-700 hover:bg-emerald-100">✅ 3/3 Resolvidos</button>
+        <button type="button" onclick="mudarFiltroEtapaProof('com_foto')" data-fproof="com_foto" class="btn-fproof px-3 py-1.5 rounded-xl text-xs font-bold bg-sky-50 text-sky-700 hover:bg-sky-100">📸 Com Foto Enviada (Vitrine)</button>
+      </div>
+
+      <!-- Sub-abas quando estiver vendo Proofs com Foto Enviada -->
+      <div id="subFiltrosFotosProofs" class="hidden pt-2 border-t border-violet-100 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="text-[11px] font-bold text-slate-500 mr-1">Etapa da foto:</span>
+          <button type="button" onclick="mudarSubFiltroFotoProof('todas')" data-sfoto="todas" class="btn-sfoto px-2.5 py-1 rounded-xl text-[11px] font-bold bg-sky-600 text-white shadow-sm">Todas as Fotos</button>
+          <button type="button" onclick="mudarSubFiltroFotoProof('proofSeller')" data-sfoto="proofSeller" class="btn-sfoto px-2.5 py-1 rounded-xl text-[11px] font-bold bg-sky-50 text-sky-700 hover:bg-sky-100">🇹🇭 Seller</button>
+          <button type="button" onclick="mudarSubFiltroFotoProof('proofWarehouse')" data-sfoto="proofWarehouse" class="btn-sfoto px-2.5 py-1 rounded-xl text-[11px] font-bold bg-sky-50 text-sky-700 hover:bg-sky-100">📦 Warehouse</button>
+          <button type="button" onclick="mudarSubFiltroFotoProof('proofBrasil')" data-sfoto="proofBrasil" class="btn-sfoto px-2.5 py-1 rounded-xl text-[11px] font-bold bg-sky-50 text-sky-700 hover:bg-sky-100">🇧🇷 Brasil</button>
+        </div>
+        <span class="text-[11px] text-pink-600 font-bold">💡 Clique em qualquer foto de proof para ver todos os cards vinculados a ela!</span>
       </div>
     </div>
 
@@ -916,7 +986,25 @@ function iniciarSincronizacaoRealtime() {
         </div>
 
         <div>
+          <div class="flex items-center justify-between mb-1.5">
+            <label class="text-[11px] font-bold text-purple-800">Itens / Custos Avulsos (Opcional):</label>
+            <button type="button" onclick="adicionarLinhaItemCI()" class="px-2.5 py-1 rounded-xl bg-purple-100 hover:bg-purple-200 text-purple-700 font-bold text-[11px] transition">
+              + Adicionar Item
+            </button>
+          </div>
+          <div id="containerItensDinamicosCI" class="space-y-2"></div>
+          <div class="mt-1.5 flex items-center justify-end gap-1.5 text-xs font-bold text-purple-800">
+            <span>Subtotal Itens:</span>
+            <span id="totalItensDinamicosCI">R$ 0.00</span>
+          </div>
+        </div>
+
+        <div>
           <label class="text-[11px] font-bold text-purple-800 block mb-1.5">Selecionar Cards deste Comprovante (para calcular o lucro por card):</label>
+          <div class="relative mb-2">
+            <input id="inputBuscaCardsCI" oninput="filtrarCheckboxesCardsCI()" placeholder="Filtrar cards por nome, artista, caixa ou @joiner..." class="w-full pl-3.5 pr-8 py-2 rounded-xl bg-purple-50/60 border border-violet-200 text-xs focus:outline-none focus:ring-2 focus:ring-purple-300">
+            <button type="button" id="btnLimparBuscaCardsCI" onclick="limparBuscaCardsCI()" class="hidden absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-purple-200 hover:bg-purple-300 text-purple-800 text-xs font-bold flex items-center justify-center">&times;</button>
+          </div>
           <div id="containerCheckboxesCardsCI" class="space-y-2 max-h-64 overflow-y-auto pr-1 border border-violet-100 p-2.5 rounded-2xl bg-slate-50/70"></div>
         </div>
 
@@ -1214,6 +1302,36 @@ function iniciarSincronizacaoRealtime() {
   </div>
 </div>
 
+
+<div id="modalProofVinculados" class="fixed inset-0 bg-slate-900/75 backdrop-blur-sm hidden flex items-center justify-center p-4 z-60" onclick="fecharModalProofVinculados()">
+  <div class="bg-white rounded-3xl max-w-3xl w-full p-5 sm:p-6 shadow-2xl border border-pink-100 fade max-h-[90vh] overflow-y-auto" onclick="event.stopPropagation()">
+    <div class="flex items-center justify-between gap-3 mb-4 pb-3 border-b border-pink-100">
+      <div>
+        <h3 class="font-bold text-lg text-pink-600 flex items-center gap-2">
+          <i data-lucide="images" class="w-5 h-5"></i> Foto de Proof &amp; Cards Vinculados
+        </h3>
+        <p id="subtituloModalProofVinculados" class="text-xs text-slate-500 mt-0.5"></p>
+      </div>
+      <button onclick="fecharModalProofVinculados()" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-lg flex items-center justify-center">&times;</button>
+    </div>
+
+    <div class="grid md:grid-cols-2 gap-5 items-start">
+      <div class="bg-slate-900/5 rounded-2xl p-3 border border-violet-100 flex flex-col items-center">
+        <img id="imgModalProofVinculados" src="" onclick="abrirZoom(this.src)" class="max-h-80 w-auto rounded-xl object-contain shadow-md cursor-pointer zoomable">
+        <span class="text-[11px] text-slate-400 mt-2">Clique na imagem para ampliar em tela cheia</span>
+      </div>
+
+      <div class="space-y-2.5">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-extrabold text-violet-700 uppercase tracking-wide">Cards nesta mesma foto:</span>
+          <span id="badgeQtdCardsProofVinculados" class="px-2.5 py-0.5 rounded-full bg-pink-100 text-pink-700 text-xs font-extrabold"></span>
+        </div>
+        <div id="listaCardsModalProofVinculados" class="space-y-2 max-h-80 overflow-y-auto pr-1"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div id="modalZoom" class="fixed inset-0 bg-slate-900/80 backdrop-blur-md hidden flex items-center justify-center p-4 z-50" onclick="fecharZoom()">
   <div class="relative max-w-xl w-full max-h-[90vh] flex items-center justify-center" onclick="event.stopPropagation()">
     <button onclick="fecharZoom()" class="absolute -top-12 right-0 text-white font-bold text-2xl hover:text-violet-300 transition">✕ Fechar</button>
@@ -1245,18 +1363,54 @@ let cardEditandoId = null;
 let abaCardModalAtual = "historico";
 
 function tentarEntrarAdmin() {
-  const senhaMestra = prompt("Digite a sua senha de Admin:");
-  if (senhaMestra === "Hannah255") {
-    ADMIN_LOGADO = "Aiko";
-  } else if (senhaMestra === "Gabs4321") {
-    ADMIN_LOGADO = "Gabs";
-  } else if (senhaMestra !== null) {
-    alert("Senha incorreta!");
-    return;
-  } else {
-    return;
-  }
+  if (!window.auth) return alert("Aguarde o site terminar de carregar e tente de novo.");
+  const u = window.auth.currentUser;
+  if (u && nomeAdminPorEmail(u.email)) return entrarNoPainelAdmin(u);
+  abrirModalLoginAdmin();
+}
 
+function selecionarAdminLogin(nome) {
+  adminEscolhidoLogin = nome;
+  document.querySelectorAll(".btn-admin-login").forEach(btn => {
+    const ativo = btn.getAttribute("data-admin") === nome;
+    btn.className = "btn-admin-login flex-1 py-2.5 rounded-2xl text-sm font-bold border transition " +
+      (ativo ? "bg-violet-600 text-white border-violet-600 shadow" : "bg-violet-50 text-violet-700 border-violet-200 hover:bg-violet-100");
+  });
+  if ($("loginAdminSenha")) $("loginAdminSenha").focus();
+}
+
+function abrirModalLoginAdmin() {
+  $("loginAdminSenha").value = "";
+  $("loginAdminErro").classList.add("hidden");
+  selecionarAdminLogin(adminEscolhidoLogin || "Aiko");
+  $("modalLoginAdmin").classList.remove("hidden");
+  setTimeout(() => $("loginAdminSenha").focus(), 100);
+}
+function fecharModalLoginAdmin() { $("modalLoginAdmin").classList.add("hidden"); }
+
+async function confirmarLoginAdmin(ev) {
+  ev.preventDefault();
+  const email = ADMINS[adminEscolhidoLogin];
+  const senha = $("loginAdminSenha").value;
+  if (!email || !senha) return;
+  const btn = $("loginAdminBtn");
+  btn.disabled = true;
+  try {
+    const cred = await window.signInWithEmailAndPassword(window.auth, email, senha);
+    fecharModalLoginAdmin();
+    entrarNoPainelAdmin(cred.user);
+  } catch (err) {
+    console.error(err);
+    $("loginAdminErro").classList.remove("hidden");
+    $("loginAdminSenha").value = "";
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function entrarNoPainelAdmin(user) {
+  ADMIN_LOGADO = nomeAdminPorEmail(user.email) || "Admin";
+  iniciarSincronizacaoAdmin();
   $("badgeAdminLogada").textContent = `Admin: ${ADMIN_LOGADO}`;
   show('admin');
   renderTabelaAdmin();
@@ -1264,6 +1418,13 @@ function tentarEntrarAdmin() {
   renderizarGerenciadorArtistas();
   renderizarGerenciadorItens();
   renderizarGerenciadorVersoes();
+}
+
+async function sairDoAdmin() {
+  try { if (window.auth) await window.signOut(window.auth); } catch (e) { console.error(e); }
+  ADMIN_LOGADO = "";
+  pararSincronizacaoAdmin();
+  show('home');
 }
 
 async function registrarAcaoAdmin(descricao) {
@@ -1341,7 +1502,7 @@ function abrirDropdownAdmin(tipo) {
 function filtrarDropdownAdmin(tipo, termo) {
   const dropId = tipo === 'Artista' ? 'dropdownArtistaAdmin' : tipo === 'Item' ? 'dropdownItemAdmin' : tipo === 'Versao' ? 'dropdownVersaoAdmin' : 'dropdownStatusAdmin';
   let lista = tipo === 'Artista' ? ARTISTAS_PERSONALIZADAS : tipo === 'Item' ? ITENS_PERSONALIZADOS : tipo === 'Versao' ? VERSOES_PERSONALIZADAS : STATUS_PERSONALIZADOS.map(s => s.nome);
-  if (termo) lista = lista.filter(x => x.toLowerCase().includes(termo.toLowerCase()));
+  if (termo) lista = lista.filter(x => correspondeBuscaPalavras(termo, x));
   let html = "";
   if (!lista.length) {
     html = `<div class="p-2 text-xs text-slate-400 text-center">Nenhum resultado encontrado</div>`;
@@ -1469,16 +1630,18 @@ const renderImgBox = (src, id) => `
 async function mudarFotoEstoque(event, id) {
   const file = event.target.files[0];
   if (!file) return;
-  const reader = new FileReader();
-  reader.onload = async function(e) {
+  try {
+    const foto = await comprimirImagemProof(file, 900, 0.8);
     const pc = ESTOQUE_GERAL.find(x => x.id === id);
     if (pc && window.db) {
-      pc.foto = e.target.result;
+      pc.foto = foto;
       await window.setDoc(window.doc(window.db, "estoque", id), pc);
       await registrarAcaoAdmin(`Atualizou a foto do card "${pc.nome}"`);
     }
-  };
-  reader.readAsDataURL(file);
+  } catch (err) {
+    console.error(err);
+    alert("Não consegui salvar a foto. Tente uma imagem menor.");
+  }
 }
 
 function adicionarNovoPCAdmin() {
@@ -1511,11 +1674,12 @@ function adicionarNovoPCAdmin() {
   const fotoCatalogUrl = $("fotoUrlCatalog") ? $("fotoUrlCatalog").value : "";
 
   if (fileInput.files && fileInput.files[0]) {
-    const reader = new FileReader();
-    reader.onload = function(e) {
-      salvarNovoItemNoEstoque(nomeCompleto, preco, pagoCard, local, statusEnvioId, freteInter, pagoFreteInter, dataFreteInter, taxaRf, pagoTaxaRf, dataTaxaRf, freteNac, pagoFreteNac, dataFreteNac, e.target.result);
-    };
-    reader.readAsDataURL(fileInput.files[0]);
+    comprimirImagemProof(fileInput.files[0], 900, 0.8).then(foto => {
+      return salvarNovoItemNoEstoque(nomeCompleto, preco, pagoCard, local, statusEnvioId, freteInter, pagoFreteInter, dataFreteInter, taxaRf, pagoTaxaRf, dataTaxaRf, freteNac, pagoFreteNac, dataFreteNac, foto);
+    }).catch(err => {
+      console.error(err);
+      alert("Não consegui salvar o photocard. Tente uma foto menor.");
+    });
   } else {
     salvarNovoItemNoEstoque(nomeCompleto, preco, pagoCard, local, statusEnvioId, freteInter, pagoFreteInter, dataFreteInter, taxaRf, pagoTaxaRf, dataTaxaRf, freteNac, pagoFreteNac, dataFreteNac, fotoCatalogUrl);
   }
@@ -2203,7 +2367,7 @@ async function arquivarComprovanteHistorico(compId) {
 }
 
 function abrirModalEnviarComprovante() {
-  const meusPCs = ESTOQUE_GERAL.filter(x => x.status === clienteAtualKey);
+  const meusPCs = ESTOQUE_GERAL.filter(x => pertenceAoCliente(x, clienteAtualKey));
   let html = "";
   let temPendencias = false;
 
@@ -2316,8 +2480,11 @@ async function enviarComprovanteCliente() {
 
   const obs = $("inputObsComprovante").value.trim();
 
-  const reader = new FileReader();
-  reader.onload = async function(e) {
+  try {
+    const foto = await comprimirImagemProof(fileInput.files[0], 1200, 0.8);
+    if (foto.length > 900000) {
+      return alert("A imagem ainda ficou grande demais. Envie um print menor.");
+    }
     const comprovanteId = "comp_" + Date.now();
     const novoComprovante = {
       id: comprovanteId,
@@ -2326,15 +2493,17 @@ async function enviarComprovanteCliente() {
       itensNomes,
       total,
       obs,
-      foto: e.target.result,
+      foto,
       timestamp: Date.now()
     };
 
     if (window.db) await window.setDoc(window.doc(window.db, "comprovantes", comprovanteId), novoComprovante);
     fecharModalEnviarComprovante();
     alert("Comprovante enviado com sucesso para a loja!");
-  };
-  reader.readAsDataURL(fileInput.files[0]);
+  } catch (err) {
+    console.error(err);
+    alert("Não consegui enviar o comprovante. Tente de novo com um print menor.");
+  }
 }
 
 function abrirModalStatus(id) {
@@ -2357,8 +2526,7 @@ function renderizarListaClientesModal(filtro) {
   }
   clientesKeys.forEach(k => {
     const cli = JOINERS[k];
-    const textoBusca = `${k} ${cli.nome}`.toLowerCase();
-    if (filtro && !textoBusca.includes(filtro)) return;
+    if (filtro && !correspondeBuscaPalavras(filtro, k, '@' + k, cli.nome, cli.wpp)) return;
     html += `
       <button onclick="alterarStatusModal('${k}')" class="w-full text-left px-3 py-2.5 rounded-xl hover:bg-violet-50 flex items-center justify-between transition group">
         <div>
@@ -2396,15 +2564,17 @@ function renderTabelaAdmin() {
     return;
   }
 
-  const filtroAdmin = ($("inputBuscaAdmin") ? $("inputBuscaAdmin").value : "").toLowerCase();
+  const filtroAdmin = $("inputBuscaAdmin") ? $("inputBuscaAdmin").value : "";
   let caixasMap = {};
 
   ESTOQUE_GERAL.forEach(pc => {
-    if (filtroAdmin) {
-      const matchNome = pc.nome.toLowerCase().includes(filtroAdmin);
-      const matchLocal = pc.local.toLowerCase().includes(filtroAdmin);
-      const matchStatus = pc.status.toLowerCase().includes(filtroAdmin);
-      if (!matchNome && !matchLocal && !matchStatus) return;
+    if (filtroAdmin.trim()) {
+      const cliObj = JOINERS[(pc.status || "").replace(/^@/, "").toLowerCase()];
+      const nomeCli = cliObj ? cliObj.nome : "";
+      const stObj = STATUS_PERSONALIZADOS.find(s => s.id === pc.statusEnvioId);
+      const nomeSt = stObj ? stObj.nome : "";
+      const dono = getDonoCard(pc);
+      if (!correspondeBuscaPalavras(filtroAdmin, pc.nome, pc.atriz, pc.item, pc.versao, pc.local, pc.status, dono, nomeCli, nomeSt, pc.rastreio)) return;
     }
     const caixaNome = pc.local || "Geral";
     if (!caixasMap[caixaNome]) caixasMap[caixaNome] = [];
@@ -2511,7 +2681,7 @@ function renderTabelaAdmin() {
 
     htmlCaixas += `
       <div class="bg-white rounded-3xl shadow-md shadow-violet-100 border border-violet-100 overflow-hidden mb-4">
-        <button onclick="toggleCaixaAdmin('${esc(caixaNome)}')" class="w-full px-5 py-4 bg-gradient-to-r from-violet-100 to-sky-100 flex items-center justify-between text-left hover:brightness-95 transition">
+        <button data-caixa="${esc(caixaNome)}" onclick="toggleCaixaAdmin(this.dataset.caixa)" class="w-full px-5 py-4 bg-gradient-to-r from-violet-100 to-sky-100 flex items-center justify-between text-left hover:brightness-95 transition">
           <div class="flex items-center gap-2.5">
             <i data-lucide="package" class="w-5 h-5 text-violet-600"></i>
             <span class="font-bold text-base text-violet-800">${esc(caixaNome)}</span>
@@ -2593,14 +2763,14 @@ function popularListasExcel(filtroTexto = "") {
 }
 
 function renderSubgrupoExcel(tipo, lista, filtroTexto) {
-  if (filtroTexto) lista = lista.filter(x => x.toLowerCase().includes(filtroTexto.toLowerCase()));
+  if (filtroTexto) lista = lista.filter(x => correspondeBuscaPalavras(filtroTexto, x));
   let html = "";
   lista.sort().forEach(val => {
     if (filtrosExcelState[tipo][val] === undefined) filtrosExcelState[tipo][val] = true;
     const marcado = filtrosExcelState[tipo][val];
     html += `
       <label class="flex items-center gap-2 font-medium text-slate-700 cursor-pointer hover:bg-violet-50 p-1 rounded">
-        <input type="checkbox" value="${esc(val)}" ${marcado ? 'checked' : ''} onchange="atualizarCheckExcel('${tipo}', '${esc(val)}', this.checked)" class="rounded accent-violet-600 w-3.5 h-3.5"> ${esc(val)}
+        <input type="checkbox" data-tipo="${esc(tipo)}" data-val="${esc(val)}" ${marcado ? 'checked' : ''} onchange="atualizarCheckExcel(this.dataset.tipo, this.dataset.val, this.checked)" class="rounded accent-violet-600 w-3.5 h-3.5"> ${esc(val)}
       </label>
     `;
   });
@@ -2621,8 +2791,14 @@ function aplicarFiltroExcel() {
   renderVitrineDisponiveis();
 }
 
+function resetarFiltroExcel() {
+  filtrosExcelState = { artista: {}, item: {}, caixa: {}, status: {} };
+  popularListasExcel("");
+  renderVitrineDisponiveis();
+}
+
 function renderVitrineDisponiveis() {
-  const busca = ($("inputBuscaVitrine") ? $("inputBuscaVitrine").value : "").toLowerCase();
+  const busca = $("inputBuscaVitrine") ? $("inputBuscaVitrine").value : "";
   const ordenacao = $("selectOrdenacaoVitrine") ? $("selectOrdenacaoVitrine").value : "padrao";
   let disponiveis = ESTOQUE_GERAL.filter(x => x.status === "disponivel");
 
@@ -2654,7 +2830,10 @@ function renderVitrineDisponiveis() {
            filtrosExcelState.status[statusNome] !== false;
   });
 
-  if (busca) disponiveis = disponiveis.filter(x => x.nome.toLowerCase().includes(busca) || (x.local || "").toLowerCase().includes(busca));
+  if (busca.trim()) disponiveis = disponiveis.filter(x => {
+    const stObj = STATUS_PERSONALIZADOS.find(s => s.id === x.statusEnvioId);
+    return correspondeBuscaPalavras(busca, x.nome, x.atriz, x.item, x.versao, x.local, stObj ? stObj.nome : "");
+  });
 
   disponiveis.sort((a, b) => {
     const totalA = (Number(a.preco) || 0) + (Number(a.freteInter) || 0) + (Number(a.taxaRf) || 0) + (Number(a.freteNac) || 0);
@@ -2771,12 +2950,18 @@ function selo(pago, tamanho = "text-[9px]") {
 }
 
 function renderizarConteudoCliente() {
-  const busca = $("inputBusca").value.toLowerCase();
-  let meusPCs = ESTOQUE_GERAL.filter(x => x.status === clienteAtualKey);
-  if (busca) meusPCs = meusPCs.filter(x => x.nome.toLowerCase().includes(busca) || x.local.toLowerCase().includes(busca));
+  const busca = $("inputBusca") ? $("inputBusca").value : "";
+  let meusPCs = ESTOQUE_GERAL.filter(x => pertenceAoCliente(x, clienteAtualKey));
+  if (busca.trim()) meusPCs = meusPCs.filter(x => {
+    const stObj = STATUS_PERSONALIZADOS.find(s => s.id === x.statusEnvioId);
+    return correspondeBuscaPalavras(busca, x.nome, x.atriz, x.item, x.versao, x.local, stObj ? stObj.nome : "", x.rastreio);
+  });
 
   let botaoComprovanteHtml = `
-    <div class="mb-4 flex justify-end">
+    <div class="mb-4 flex flex-wrap justify-end gap-2.5">
+      <button onclick="abrirPaginaProofsJoiner()" class="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-pink-100 hover:bg-pink-200 text-pink-700 border border-pink-200 font-bold text-sm shadow-sm transition">
+        <i data-lucide="camera" class="w-4 h-4"></i> Ver Proofs dos Meus Cards
+      </button>
       <button onclick="abrirModalEnviarComprovante()" class="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-gradient-to-r from-violet-500 to-sky-500 text-white font-bold text-sm shadow-md shadow-violet-200 hover:brightness-105 transition">
         <i data-lucide="upload" class="w-4 h-4"></i> Enviar Comprovante de Pagamento
       </button>
@@ -2863,8 +3048,6 @@ function renderizarConteudoCliente() {
                   </div>
                   ${statusEnvioBadge}
                   ${rastreioHtml}
-                  ${renderProofsJoinerHtml(p, true)}
-                  ${renderProofsJoinerHtml(p)}
                   ${botaoChegouCliente}
                   <div class="mt-3 pt-2 border-t border-violet-100 text-base font-extrabold text-violet-600">Total: ${brl(totalItem)}</div>
                 </div>
@@ -2917,7 +3100,7 @@ function renderizarConteudoCliente() {
 
     htmlCaixas += `
       <div class="bg-white rounded-3xl shadow-md shadow-violet-100 border border-violet-100 overflow-hidden mb-4">
-        <button onclick="toggleCaixa('${esc(caixaNome)}')" class="w-full px-5 py-4 bg-gradient-to-r from-violet-100 to-sky-100 flex items-center justify-between text-left hover:brightness-95 transition">
+        <button data-caixa="${esc(caixaNome)}" onclick="toggleCaixa(this.dataset.caixa)" class="w-full px-5 py-4 bg-gradient-to-r from-violet-100 to-sky-100 flex items-center justify-between text-left hover:brightness-95 transition">
           <div class="flex items-center gap-2.5">
             <i data-lucide="package" class="w-5 h-5 text-violet-600"></i>
             <span class="font-bold text-base text-violet-800">${esc(caixaNome)}</span>
@@ -3037,6 +3220,7 @@ function atualizarTotalDinamicoCI() {
   const precos = Array.from(document.querySelectorAll('.input-ci-item-preco')).map(i => parseFloat(i.value) || 0);
   const tot = precos.reduce((a, b) => a + b, 0);
   if ($('totalItensDinamicosCI')) $('totalItensDinamicosCI').textContent = 'R$ ' + tot.toFixed(2);
+  recalcularTotalAutoCI();
 }
 
 function obterItensDinamicosCI() {
@@ -3080,9 +3264,37 @@ function fecharModalControleInterno() {
   show("admin");
 }
 
+function filtrarCheckboxesCardsCI() {
+  const termo = $('inputBuscaCardsCI') ? $('inputBuscaCardsCI').value : '';
+  if ($('btnLimparBuscaCardsCI')) {
+    $('btnLimparBuscaCardsCI').classList.toggle('hidden', !termo.trim().length);
+  }
+  const rows = document.querySelectorAll('#containerCheckboxesCardsCI .item-card-ci');
+  let visiveis = 0;
+  rows.forEach(row => {
+    const searchData = row.getAttribute('data-search') || '';
+    const checked = row.querySelector('.check-card-ci') && row.querySelector('.check-card-ci').checked;
+    const match = checked || correspondeBuscaPalavras(termo, searchData);
+    row.classList.toggle('hidden', !match);
+    if (match) visiveis++;
+  });
+  const emptyEl = $('emptyBuscaCardsCI');
+  if (emptyEl) emptyEl.classList.toggle('hidden', visiveis > 0);
+}
+
+function limparBuscaCardsCI() {
+  if ($('inputBuscaCardsCI')) {
+    $('inputBuscaCardsCI').value = '';
+    $('inputBuscaCardsCI').focus();
+  }
+  filtrarCheckboxesCardsCI();
+}
+
 function renderizarCheckboxesCardsCI() {
   let cont = $('containerCheckboxesCardsCI');
   if (!cont) return;
+  if ($('inputBuscaCardsCI')) $('inputBuscaCardsCI').value = '';
+  if ($('btnLimparBuscaCardsCI')) $('btnLimparBuscaCardsCI').classList.add('hidden');
   if (!ESTOQUE_GERAL.length) {
     cont.innerHTML = '<p class="text-xs text-slate-400 p-3 text-center">Nenhum card cadastrado no estoque ainda.</p>';
     return;
@@ -3090,14 +3302,18 @@ function renderizarCheckboxesCardsCI() {
   let html = '';
   ESTOQUE_GERAL.forEach(item => {
     let pJoiner = (parseFloat(item.preco || 0) + parseFloat(item.freteInter || 0) + parseFloat(item.taxaRf || 0) + parseFloat(item.freteNac || 0));
+    let dono = getDonoCard(item);
+    let cliObj = JOINERS[(item.status || '').replace(/^@/, '').toLowerCase()];
+    let cliNome = cliObj ? cliObj.nome : '';
+    let searchText = `${item.nome || ''} ${item.atriz || ''} ${item.item || ''} ${item.versao || ''} ${item.local || ''} ${dono} ${cliNome}`;
     html += `
-      <div class="p-2 rounded-xl bg-violet-50/50 border border-violet-100 text-xs space-y-1.5">
-        <div class="flex items-center justify-between">
+      <div data-search="${esc(searchText)}" class="item-card-ci p-2 rounded-xl bg-violet-50/50 border border-violet-100 text-xs space-y-1.5">
+        <div class="flex items-center justify-between gap-2">
           <label class="flex items-center gap-2 font-bold text-slate-700 cursor-pointer">
             <input type="checkbox" value="${item.id}" onchange="toggleCardCI('${item.id}', this.checked)" class="check-card-ci accent-purple-600 w-4 h-4">
-            <span>${esc(item.nome)}</span>
+            <span>${esc(item.nome)} <span class="text-[10px] font-semibold text-violet-600">(${esc(item.local || 'Geral')} · ${esc(dono)})</span></span>
           </label>
-          <span class="text-[11px] font-bold text-emerald-700">Vendido Joiner: R$ ${pJoiner.toFixed(2)}</span>
+          <span class="text-[11px] font-bold text-emerald-700 shrink-0">Vendido Joiner: R$ ${pJoiner.toFixed(2)}</span>
         </div>
         <div id="boxCustoSeller_${item.id}" class="hidden flex items-center justify-between gap-2 pt-1 border-t border-violet-100 text-[11px]">
           <span class="text-slate-500 font-semibold">Custo na Seller (R$):</span>
@@ -3109,6 +3325,7 @@ function renderizarCheckboxesCardsCI() {
       </div>
     `;
   });
+  html += `<p id="emptyBuscaCardsCI" class="hidden text-xs text-slate-400 p-3 text-center">Nenhum card encontrado com esse filtro.</p>`;
   cont.innerHTML = html;
 }
 
@@ -3136,6 +3353,9 @@ function recalcularTotalAutoCI() {
   document.querySelectorAll('.check-card-ci:checked').forEach(cb => {
     let inp = $('inputCustoSeller_' + cb.value);
     if (inp) total += (parseFloat(inp.value) || 0);
+  });
+  document.querySelectorAll('.input-ci-item-preco').forEach(inp => {
+    total += (parseFloat(inp.value) || 0);
   });
   if ($('ciValor') && total > 0) $('ciValor').value = total.toFixed(2);
 }
@@ -3177,11 +3397,18 @@ async function salvarCustoInterno() {
     }
   });
 
-  let valorFinal = totalCustosSellers > 0 ? totalCustosSellers : valorInput;
+  let itensAvulsos = obterItensDinamicosCI();
+  let totalItensAvulsos = itensAvulsos.reduce((a, b) => a + (parseFloat(b.preco) || 0), 0);
+  let totalCalculado = totalCustosSellers + totalItensAvulsos;
+  let valorFinal = totalCalculado > 0 ? totalCalculado : valorInput;
 
-  let reader = new FileReader();
-  reader.onload = async function(e) {
-    let fotoBase64 = e.target.result;
+  (async function() {
+   try {
+    let fotoBase64 = await comprimirImagemProof(fileEl.files[0], 1200, 0.8);
+    if (fotoBase64.length > 900000) {
+      alert("O arquivo ficou grande demais (limite ~1 MB). Use um print/imagem menor.");
+      return;
+    }
     let novoCusto = {
       id: "ci_" + Date.now(),
       descricao: desc,
@@ -3191,6 +3418,7 @@ async function salvarCustoInterno() {
       lancadoPor: por,
       comprovante: fotoBase64,
       cardsVinculados: cardsSelecionados,
+      itensAvulsos: itensAvulsos,
       data: Date.now()
     };
 
@@ -3204,12 +3432,17 @@ async function salvarCustoInterno() {
     $('ciDescricao').value = "";
     $('ciValor').value = "";
     $('ciComprovanteInput').value = "";
+    if ($('containerItensDinamicosCI')) $('containerItensDinamicosCI').innerHTML = "";
+    if ($('totalItensDinamicosCI')) $('totalItensDinamicosCI').textContent = "R$ 0.00";
     renderizarCheckboxesCardsCI();
     renderizarControleInterno();
     renderResumoFinanceiro();
     alert("Comprovante interno e custos das sellers registrados com sucesso!");
-  };
-  reader.readAsDataURL(fileEl.files[0]);
+   } catch (err) {
+    console.error(err);
+    alert("Não consegui registrar o comprovante interno. Tente com uma imagem menor.");
+   }
+  })();
 }
 
 async function excluirCustoInterno(id) {
@@ -3279,6 +3512,19 @@ function renderizarControleInterno() {
         });
         cardsHtml += '</div>';
       }
+      let avulsosHtml = '';
+      if (c.itensAvulsos && c.itensAvulsos.length) {
+        avulsosHtml = '<div class="mt-2 space-y-1 bg-purple-50/70 p-2 rounded-xl border border-purple-100 text-[11px]">';
+        c.itensAvulsos.forEach(ia => {
+          avulsosHtml += `
+            <div class="flex items-center justify-between text-slate-700">
+              <span>🧾 <b>${esc(ia.nome)}</b></span>
+              <span class="font-bold text-purple-700">R$ ${parseFloat(ia.preco || 0).toFixed(2)}</span>
+            </div>
+          `;
+        });
+        avulsosHtml += '</div>';
+      }
 
       return `
       <div class="p-4 rounded-2xl bg-white border border-violet-100 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
@@ -3296,6 +3542,7 @@ function renderizarControleInterno() {
             <span class="text-[11px] text-slate-500 block">Operação: <b>${esc(c.tipo || 'Custo')}</b> · Caixa: <b>${esc(c.caixa || 'Geral')}</b></span>
             <span class="text-xs font-extrabold text-purple-700 mt-1 block">Total Pago: R$ ${parseFloat(c.valor || 0).toFixed(2)}</span>
             ${cardsHtml}
+            ${avulsosHtml}
           </div>
         </div>
         <div class="flex items-center gap-2 w-full sm:w-auto justify-end shrink-0">
@@ -3566,16 +3813,14 @@ async function salvarNovoClienteModal() {
 function renderPaginaClientes() {
   let cont = $('containerPaginaClientes');
   if (!cont) return;
-  let busca = ($('inputBuscaPaginaClientes') ? $('inputBuscaPaginaClientes').value : '').toLowerCase().trim();
+  let busca = $('inputBuscaPaginaClientes') ? $('inputBuscaPaginaClientes').value : '';
   let keys = Object.keys(JOINERS);
 
   let filtrados = keys.filter(k => {
     let c = JOINERS[k];
-    let user = k.toLowerCase();
-    let nome = (c.nome || '').toLowerCase();
-    let wpp = (c.wpp || c.whatsapp || '').toLowerCase();
-    let senha = (c.senha || '').toLowerCase();
-    return user.includes(busca) || nome.includes(busca) || wpp.includes(busca) || senha.includes(busca);
+    let itemsCli = ESTOQUE_GERAL.filter(i => pertenceAoCliente(i, k));
+    let cardsNomes = itemsCli.map(i => `${i.nome || ''} ${i.local || ''}`).join(' ');
+    return correspondeBuscaPalavras(busca, k, '@' + k, c.nome, c.wpp || c.whatsapp, c.senha, cardsNomes);
   });
 
   if (filtrados.length === 0) {
@@ -3652,35 +3897,7 @@ function renderPaginaClientes() {
   if (window.lucide) safeLucide();
 }
 
-function abrirModalCadastrarCliente() {
-  $('modalNovoUser').value = '';
-  $('modalNovoNome').value = '';
-  $('modalNovoWpp').value = '';
-  $('modalNovaSenha').value = '';
-  $('modalCadastrarCliente').classList.remove('hidden');
-}
-function fecharModalCadastrarCliente() { $('modalCadastrarCliente').classList.add('hidden'); }
 
-async function salvarNovoClienteModal() {
-  let user = $('modalNovoUser').value.trim().toLowerCase().replace(/^@/, '');
-  let nome = $('modalNovoNome').value.trim();
-  let wpp = $('modalNovoWpp').value.trim();
-  let senha = $('modalNovaSenha').value.trim();
-
-  if (!user || !nome || !senha) return alert("Preencha os campos obrigatórios (Usuário, Nome e Senha)!");
-  if (JOINERS[user]) return alert("Essa cliente já está cadastrada!");
-
-  if (window.db) {
-    await window.setDoc(window.doc(window.db, "joiners", user), { nome, wpp, senha });
-    await registrarAcaoAdmin(`Cadastrou a nova cliente @${user} (${nome})`);
-  } else {
-    JOINERS[user] = { nome, wpp, senha };
-  }
-
-  fecharModalCadastrarCliente();
-  renderPaginaClientes();
-  alert("Cliente cadastrada com sucesso!");
-}
 
 
 // --- CATÁLOGO SHIISHOPPING / GMMTV GIRLS ---
@@ -4109,7 +4326,7 @@ function exportarCSV() {
 }
 
 function show(id) {
-  ["home", "vitrine", "admin", "joiner", "paginaClientes", "paginaCatalogo", "paginaProofs", "paginaComprovantesAdmin", "paginaCardsHistoricoAdmin", "paginaHistoricoAcoes", "paginaControleInterno"].forEach(s => {
+  ["home", "vitrine", "admin", "joiner", "paginaProofsJoiner", "paginaClientes", "paginaCatalogo", "paginaProofs", "paginaComprovantesAdmin", "paginaCardsHistoricoAdmin", "paginaHistoricoAcoes", "paginaControleInterno"].forEach(s => {
     if ($(s)) $(s).classList.toggle("hidden", s !== id);
   });
   window.scrollTo({ top: 0, behavior: "smooth" });
@@ -4205,6 +4422,8 @@ if (typeof window !== 'undefined') {
   if (typeof fecharModalControleInterno === 'function') window.fecharModalControleInterno = fecharModalControleInterno;
   if (typeof salvarCustoInterno === 'function') window.salvarCustoInterno = salvarCustoInterno;
   if (typeof renderizarCheckboxesCardsCI === 'function') window.renderizarCheckboxesCardsCI = renderizarCheckboxesCardsCI;
+  window.filtrarCheckboxesCardsCI = filtrarCheckboxesCardsCI;
+  window.limparBuscaCardsCI = limparBuscaCardsCI;
   if (typeof toggleCardCI === 'function') window.toggleCardCI = toggleCardCI;
   if (typeof atualizarLucroCardCI === 'function') window.atualizarLucroCardCI = atualizarLucroCardCI;
   if (typeof recalcularTotalAutoCI === 'function') window.recalcularTotalAutoCI = recalcularTotalAutoCI;
@@ -4382,9 +4601,97 @@ function limparFiltroCardProofs() {
   renderizarPaginaProofs();
 }
 
+let subFiltroFotoProofAtual = "todas";
+
+function mudarSubFiltroFotoProof(sub) {
+  subFiltroFotoProofAtual = sub;
+  document.querySelectorAll(".btn-sfoto").forEach(btn => {
+    const s = btn.getAttribute("data-sfoto");
+    if (s === subFiltroFotoProofAtual) {
+      btn.className = "btn-sfoto px-2.5 py-1 rounded-xl text-[11px] font-bold bg-sky-600 text-white shadow-sm";
+    } else {
+      btn.className = "btn-sfoto px-2.5 py-1 rounded-xl text-[11px] font-bold bg-sky-50 text-sky-700 hover:bg-sky-100";
+    }
+  });
+  renderizarPaginaProofs();
+}
+
+function abrirModalProofVinculados(cardId, etapaKey) {
+  const pcOrigem = ESTOQUE_GERAL.find(x => x.id === cardId);
+  if (!pcOrigem) return;
+  const objOrigem = getProofObj(pcOrigem, etapaKey);
+  const fotoAlvo = objOrigem && objOrigem.foto ? objOrigem.foto : "";
+  if (!fotoAlvo) return;
+
+  const vinculados = [];
+  ESTOQUE_GERAL.forEach(item => {
+    ETAPAS_PROOF.forEach(et => {
+      const o = getProofObj(item, et.key);
+      if (o.status === "ok" && o.foto === fotoAlvo) {
+        vinculados.push({ card: item, etapa: et });
+      }
+    });
+  });
+
+  if (!vinculados.length) {
+    const etInfo = ETAPAS_PROOF.find(e => e.key === etapaKey) || { titulo: etapaKey };
+    vinculados.push({ card: pcOrigem, etapa: etInfo });
+  }
+
+  if ($("imgModalProofVinculados")) $("imgModalProofVinculados").src = fotoAlvo;
+  if ($("subtituloModalProofVinculados")) {
+    $("subtituloModalProofVinculados").textContent = vinculados.length === 1
+      ? "1 card vinculado a esta foto de proof."
+      : `${vinculados.length} cards compartilham esta mesma foto de proof.`;
+  }
+  if ($("badgeQtdCardsProofVinculados")) {
+    $("badgeQtdCardsProofVinculados").textContent = `${vinculados.length} ${vinculados.length === 1 ? 'card' : 'cards'}`;
+  }
+
+  const listaEl = $("listaCardsModalProofVinculados");
+  if (listaEl) {
+    listaEl.innerHTML = vinculados.map(({ card, etapa }) => {
+      const dono = getDonoCard(card);
+      const cliObj = JOINERS[(card.status || "").replace(/^@/, "").toLowerCase()];
+      const nomeCli = cliObj ? ` (${cliObj.nome})` : "";
+      return `
+        <div class="p-2.5 rounded-2xl bg-violet-50/70 border border-violet-100 flex items-center gap-3">
+          <div class="w-11 h-14 rounded-xl overflow-hidden bg-white border border-violet-200 shrink-0">
+            ${card.foto ? `<img src="${esc(card.foto)}" class="w-full h-full object-cover">` : `<div class="w-full h-full flex items-center justify-center text-base">🎴</div>`}
+          </div>
+          <div class="min-w-0 flex-1">
+            <div class="font-bold text-xs text-slate-800 leading-tight">${esc(card.nome)}</div>
+            <div class="flex flex-wrap items-center gap-1.5 mt-1">
+              <span class="px-2 py-0.5 rounded-full bg-violet-100 text-violet-700 text-[10px] font-bold">${esc(dono)}${esc(nomeCli)}</span>
+              <span class="px-2 py-0.5 rounded-full bg-pink-100 text-pink-700 text-[10px] font-bold">${esc(etapa.titulo)}</span>
+            </div>
+            <span class="block text-[10px] text-slate-500 mt-0.5">📦 ${esc(card.local || 'Geral')}</span>
+          </div>
+        </div>
+      `;
+    }).join("");
+  }
+
+  if ($("modalProofVinculados")) $("modalProofVinculados").classList.remove("hidden");
+  if (window.lucide) safeLucide();
+}
+
+function fecharModalProofVinculados() {
+  if ($("modalProofVinculados")) $("modalProofVinculados").classList.add("hidden");
+}
+
 function mudarFiltroEtapaProof(filtro) {
   filtroEtapaProofAtual = filtro;
   filtroCardIdEspecificoProof = "";
+  if (filtro === "com_foto") {
+    subFiltroFotoProofAtual = "todas";
+    document.querySelectorAll(".btn-sfoto").forEach(btn => {
+      const s = btn.getAttribute("data-sfoto");
+      btn.className = s === "todas"
+        ? "btn-sfoto px-2.5 py-1 rounded-xl text-[11px] font-bold bg-sky-600 text-white shadow-sm"
+        : "btn-sfoto px-2.5 py-1 rounded-xl text-[11px] font-bold bg-sky-50 text-sky-700 hover:bg-sky-100";
+    });
+  }
   atualizarBotoesFiltroProof();
   renderizarPaginaProofs();
 }
@@ -4393,15 +4700,22 @@ function atualizarBotoesFiltroProof() {
   document.querySelectorAll(".btn-fproof").forEach(btn => {
     const f = btn.getAttribute("data-fproof");
     if (f === filtroEtapaProofAtual) {
-      btn.className = "btn-fproof px-3 py-1.5 rounded-xl text-xs font-bold bg-pink-600 text-white shadow-sm";
+      btn.className = f === "com_foto"
+        ? "btn-fproof px-3 py-1.5 rounded-xl text-xs font-bold bg-sky-600 text-white shadow-sm"
+        : "btn-fproof px-3 py-1.5 rounded-xl text-xs font-bold bg-pink-600 text-white shadow-sm";
     } else if (f === "nao_teve") {
       btn.className = "btn-fproof px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-50 text-amber-700 hover:bg-amber-100";
     } else if (f === "completos") {
       btn.className = "btn-fproof px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-700 hover:bg-emerald-100";
+    } else if (f === "com_foto") {
+      btn.className = "btn-fproof px-3 py-1.5 rounded-xl text-xs font-bold bg-sky-50 text-sky-700 hover:bg-sky-100";
     } else {
       btn.className = "btn-fproof px-3 py-1.5 rounded-xl text-xs font-bold bg-violet-50 text-violet-700 hover:bg-violet-100";
     }
   });
+  if ($("subFiltrosFotosProofs")) {
+    $("subFiltrosFotosProofs").classList.toggle("hidden", filtroEtapaProofAtual !== "com_foto");
+  }
 }
 
 function toggleSelecionadoProof(id, checked) {
@@ -4503,14 +4817,12 @@ async function aplicarProofLoteFoto(input) {
   const etapaKey = $("batchEtapaProof") ? $("batchEtapaProof").value : "proofSeller";
   try {
     const fotoComprimida = await comprimirImagemProof(input.files[0]);
-    for (const id of ids) {
-      await salvarProofNoCard(id, etapaKey, {
-        status: "ok",
-        foto: fotoComprimida,
-        motivo: "",
-        data: Date.now()
-      });
-    }
+    await Promise.all(ids.map(id => salvarProofNoCard(id, etapaKey, {
+      status: "ok",
+      foto: fotoComprimida,
+      motivo: "",
+      data: Date.now()
+    })));
     if (window.db && typeof registrarAcaoAdmin === "function") {
       await registrarAcaoAdmin(`Enviou ${etapaKey} em lote para ${ids.length} card(s)`);
     }
@@ -4540,14 +4852,12 @@ async function aplicarProofLoteNaoTeve() {
   const motivo = prompt(`Marcar ${ids.length} card(s) como "Não teve" em ${etapaKey}. Motivo:`, sugestao);
   if (motivo === null) return;
 
-  for (const id of ids) {
-    await salvarProofNoCard(id, etapaKey, {
-      status: "nao_teve",
-      foto: "",
-      motivo: motivo.trim() || "Não teve",
-      data: Date.now()
-    });
-  }
+  await Promise.all(ids.map(id => salvarProofNoCard(id, etapaKey, {
+    status: "nao_teve",
+    foto: "",
+    motivo: motivo.trim() || "Não teve",
+    data: Date.now()
+  })));
   if (window.db && typeof registrarAcaoAdmin === "function") {
     await registrarAcaoAdmin(`Marcou ${etapaKey} como "Não teve" em lote para ${ids.length} card(s)`);
   }
@@ -4556,6 +4866,18 @@ async function aplicarProofLoteNaoTeve() {
   renderizarPaginaProofs();
   renderTabelaAdmin();
   alert(`🚫 ${ids.length} card(s) marcados como "Não teve"!`);
+}
+
+function contarCardsMesmaFotoProof(fotoStr) {
+  if (!fotoStr) return 0;
+  let count = 0;
+  ESTOQUE_GERAL.forEach(item => {
+    ETAPAS_PROOF.forEach(et => {
+      const o = getProofObj(item, et.key);
+      if (o.status === "ok" && o.foto === fotoStr) count++;
+    });
+  });
+  return count;
 }
 
 function renderizarPaginaProofs() {
@@ -4599,33 +4921,117 @@ function renderizarPaginaProofs() {
       </div>`;
   }
 
-  const termo = ($("inputBuscaProofs") ? $("inputBuscaProofs").value : "").toLowerCase().trim();
+  const termo = $("inputBuscaProofs") ? $("inputBuscaProofs").value : "";
   const caixaFiltro = $("filtroCaixaProofs") ? $("filtroCaixaProofs").value : "";
   if ($("btnLimparBuscaProofs")) {
-    $("btnLimparBuscaProofs").classList.toggle("hidden", !termo && !filtroCardIdEspecificoProof);
+    $("btnLimparBuscaProofs").classList.toggle("hidden", !termo.trim() && !filtroCardIdEspecificoProof);
   }
 
   let filtrados = ESTOQUE_GERAL.filter(pc => {
     if (filtroCardIdEspecificoProof && pc.id === filtroCardIdEspecificoProof) return true;
     if (caixaFiltro && (pc.local || "") !== caixaFiltro) return false;
-    if (termo) {
-      const dono = getDonoCard(pc).toLowerCase();
-      const full = `${pc.nome || ""} ${pc.local || ""} ${dono}`.toLowerCase();
-      if (!full.includes(termo)) return false;
+    if (termo.trim()) {
+      const dono = getDonoCard(pc);
+      const cliObj = JOINERS[(pc.status || "").replace(/^@/, "").toLowerCase()];
+      const nomeCli = cliObj ? cliObj.nome : "";
+      const stObj = STATUS_PERSONALIZADOS.find(st => st.id === pc.statusEnvioId);
+      const nomeSt = stObj ? stObj.nome : "";
+      const ps = getProofObj(pc, "proofSeller");
+      const pw = getProofObj(pc, "proofWarehouse");
+      const pb = getProofObj(pc, "proofBrasil");
+      const motivos = `${ps.motivo || ""} ${pw.motivo || ""} ${pb.motivo || ""}`;
+      if (!correspondeBuscaPalavras(termo, pc.nome, pc.atriz, pc.item, pc.versao, pc.local, pc.status, dono, nomeCli, nomeSt, pc.rastreio, motivos)) return false;
     }
-    const s = getProofObj(pc, "proofSeller").status;
-    const w = getProofObj(pc, "proofWarehouse").status;
-    const b = getProofObj(pc, "proofBrasil").status;
+    const ps = getProofObj(pc, "proofSeller");
+    const pw = getProofObj(pc, "proofWarehouse");
+    const pb = getProofObj(pc, "proofBrasil");
+    const s = ps.status;
+    const w = pw.status;
+    const b = pb.status;
     if (filtroEtapaProofAtual === "falta_seller" && s !== "pendente") return false;
     if (filtroEtapaProofAtual === "falta_warehouse" && w !== "pendente") return false;
     if (filtroEtapaProofAtual === "falta_brasil" && b !== "pendente") return false;
     if (filtroEtapaProofAtual === "nao_teve" && s !== "nao_teve" && w !== "nao_teve" && b !== "nao_teve") return false;
     if (filtroEtapaProofAtual === "completos" && (s === "pendente" || w === "pendente" || b === "pendente")) return false;
+    if (filtroEtapaProofAtual === "com_foto") {
+      if (subFiltroFotoProofAtual === "todas") {
+        const temFoto = (ps.status === "ok" && ps.foto) || (pw.status === "ok" && pw.foto) || (pb.status === "ok" && pb.foto);
+        if (!temFoto) return false;
+      } else {
+        const pSub = getProofObj(pc, subFiltroFotoProofAtual);
+        if (!(pSub.status === "ok" && pSub.foto)) return false;
+      }
+    }
     return true;
   });
 
   if (!filtrados.length) {
     listaEl.innerHTML = `<div class="bg-white rounded-3xl p-8 text-center text-xs text-slate-400 border border-violet-100">Nenhum card encontrado para esses filtros de Proof.</div>`;
+    return;
+  }
+
+  // Exibição lado a lado estilo vitrine quando estiver na aba "Com Foto Enviada"
+  if (filtroEtapaProofAtual === "com_foto") {
+    listaEl.innerHTML = `<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">${filtrados.map(pc => {
+      const checked = selecionadosProofIds.has(pc.id) ? "checked" : "";
+      const dono = getDonoCard(pc);
+      const etapasMostrar = subFiltroFotoProofAtual === "todas"
+        ? ETAPAS_PROOF.filter(et => {
+            const o = getProofObj(pc, et.key);
+            return o.status === "ok" && o.foto;
+          })
+        : ETAPAS_PROOF.filter(et => et.key === subFiltroFotoProofAtual);
+
+      const fotosHtml = etapasMostrar.map(et => {
+        const obj = getProofObj(pc, et.key);
+        const qtdMesma = contarCardsMesmaFotoProof(obj.foto);
+        return `
+          <div class="bg-emerald-50/60 rounded-2xl p-2 border border-emerald-200 flex flex-col">
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-[10px] font-extrabold text-emerald-800">${et.titulo}</span>
+              ${qtdMesma > 1 ? `<span class="px-1.5 py-0.5 rounded-full bg-pink-600 text-white text-[9px] font-extrabold" title="Esta foto está vinculada a ${qtdMesma} cards">${qtdMesma} cards</span>` : `<span class="text-[9px] font-bold text-emerald-600">✅ OK</span>`}
+            </div>
+            <div class="aspect-[3/4] rounded-xl overflow-hidden bg-white border border-emerald-200 relative group">
+              <img src="${esc(obj.foto)}" onclick="abrirModalProofVinculados('${pc.id}', '${et.key}')" class="w-full h-full object-cover cursor-pointer group-hover:scale-105 transition" title="Clique para ver todos os cards vinculados a esta foto">
+              <button type="button" onclick="abrirModalProofVinculados('${pc.id}', '${et.key}')" class="absolute bottom-1.5 left-1.5 right-1.5 py-1 px-2 rounded-lg bg-slate-900/75 hover:bg-pink-600 text-white text-[10px] font-bold backdrop-blur-sm transition text-center">
+                🔍 Ver vinculados (${qtdMesma})
+              </button>
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      const colsClass = etapasMostrar.length === 1 ? "grid-cols-1" : etapasMostrar.length === 2 ? "grid-cols-2" : "grid-cols-3";
+
+      return `
+        <article class="bg-white rounded-3xl p-4 border border-violet-100 shadow-md shadow-violet-100/50 flex flex-col justify-between gap-3">
+          <div>
+            <div class="flex items-center justify-between gap-2 pb-2.5 mb-3 border-b border-violet-100">
+              <div class="flex items-center gap-2 min-w-0">
+                <input type="checkbox" value="${pc.id}" ${checked} onchange="toggleSelecionadoProof('${pc.id}', this.checked)" class="check-card-proof accent-pink-600 w-4 h-4 shrink-0 cursor-pointer">
+                <div class="w-9 h-12 rounded-xl overflow-hidden bg-violet-50 border border-violet-100 shrink-0">
+                  ${pc.foto ? `<img src="${esc(pc.foto)}" onclick="abrirZoom('${esc(pc.foto)}')" class="w-full h-full object-cover zoomable">` : `<div class="w-full h-full flex items-center justify-center text-sm">🎴</div>`}
+                </div>
+                <div class="min-w-0">
+                  <h4 class="font-bold text-xs text-slate-800 leading-tight line-clamp-2" title="${esc(pc.nome)}">${esc(pc.nome)}</h4>
+                  <div class="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                    <span class="px-2 py-0.5 rounded-full bg-violet-100 text-violet-700 text-[9px] font-bold">${esc(dono)}</span>
+                    <span class="text-[9px] text-slate-400">📦 ${esc(pc.local || 'Geral')}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="grid ${colsClass} gap-2">
+              ${fotosHtml}
+            </div>
+          </div>
+        </article>
+      `;
+    }).join("")}</div>`;
+
+    atualizarContadorSelecionadosProof();
+    if (window.lucide) safeLucide();
     return;
   }
 
@@ -4636,14 +5042,15 @@ function renderizarPaginaProofs() {
     const blocosEtapas = ETAPAS_PROOF.map(et => {
       const obj = getProofObj(pc, et.key);
       if (obj.status === "ok" && obj.foto) {
+        const qtdMesma = contarCardsMesmaFotoProof(obj.foto);
         return `
           <div class="p-2.5 rounded-2xl bg-emerald-50/70 border border-emerald-200 flex flex-col justify-between gap-2">
-            <div class="flex items-center justify-between">
+            <div class="flex items-center justify-between gap-1">
               <span class="text-[11px] font-extrabold text-emerald-800">${et.titulo}</span>
-              <span class="text-[10px] font-bold text-emerald-600">✅ OK</span>
+              ${qtdMesma > 1 ? `<button type="button" onclick="abrirModalProofVinculados('${pc.id}', '${et.key}')" class="px-1.5 py-0.5 rounded-full bg-pink-600 text-white text-[9px] font-extrabold hover:bg-pink-700 transition" title="Ver todos os ${qtdMesma} cards nesta foto">${qtdMesma} cards</button>` : `<span class="text-[10px] font-bold text-emerald-600">✅ OK</span>`}
             </div>
             <div class="flex items-center gap-2">
-              <img src="${esc(obj.foto)}" onclick="abrirZoom('${esc(obj.foto)}')" class="w-12 h-14 object-cover rounded-xl border border-emerald-200 cursor-pointer zoomable shrink-0 shadow-sm">
+              <img src="${esc(obj.foto)}" onclick="abrirModalProofVinculados('${pc.id}', '${et.key}')" title="Clique para ver os cards vinculados a esta foto" class="w-12 h-14 object-cover rounded-xl border border-emerald-200 cursor-pointer zoomable shrink-0 shadow-sm">
               <div class="flex flex-col gap-1 flex-1">
                 <label class="px-2 py-1 rounded-lg bg-white hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] font-bold text-center cursor-pointer transition">
                   Trocar Foto
@@ -4719,6 +5126,9 @@ if (typeof window !== 'undefined') {
   window.fecharPaginaProofs = fecharPaginaProofs;
   window.limparFiltroCardProofs = limparFiltroCardProofs;
   window.mudarFiltroEtapaProof = mudarFiltroEtapaProof;
+  window.mudarSubFiltroFotoProof = mudarSubFiltroFotoProof;
+  window.abrirModalProofVinculados = abrirModalProofVinculados;
+  window.fecharModalProofVinculados = fecharModalProofVinculados;
   window.toggleSelecionadoProof = toggleSelecionadoProof;
   window.selecionarTodosProofsVisiveis = selecionarTodosProofsVisiveis;
   window.uploadProofIndividual = uploadProofIndividual;
@@ -4731,20 +5141,71 @@ if (typeof window !== 'undefined') {
   window.renderMiniBadgesProofAdmin = renderMiniBadgesProofAdmin;
 }
 
+function abrirPaginaProofsJoiner() {
+  if ($("inputBuscaProofsJoiner")) $("inputBuscaProofsJoiner").value = "";
+  show("paginaProofsJoiner");
+  renderizarPaginaProofsJoiner();
+}
+
+function fecharPaginaProofsJoiner() {
+  show("joiner");
+}
+
+function renderizarPaginaProofsJoiner() {
+  const cont = $("listaProofsJoiner");
+  if (!cont) return;
+  const busca = $("inputBuscaProofsJoiner") ? $("inputBuscaProofsJoiner").value : "";
+  let meusPCs = ESTOQUE_GERAL.filter(x => pertenceAoCliente(x, clienteAtualKey));
+  if (busca.trim()) {
+    meusPCs = meusPCs.filter(p => correspondeBuscaPalavras(busca, p.nome, p.atriz, p.item, p.versao, p.local));
+  }
+  if (!meusPCs.length) {
+    cont.innerHTML = `<div class="bg-white rounded-3xl p-8 text-center text-xs text-slate-400 border border-violet-100">Nenhum card encontrado.</div>`;
+    return;
+  }
+  cont.innerHTML = meusPCs.map(p => `
+    <div class="bg-white p-4 rounded-3xl border border-violet-100 shadow-sm flex flex-col sm:flex-row gap-4 items-stretch sm:items-center">
+      <div class="flex items-center gap-3 sm:w-64 shrink-0">
+        <div class="w-14 h-18 rounded-2xl overflow-hidden bg-violet-50 border border-violet-100 shrink-0">
+          ${p.foto ? `<img src="${esc(p.foto)}" onclick="abrirZoom('${esc(p.foto)}')" class="w-full h-full object-cover zoomable">` : `<div class="w-full h-full flex items-center justify-center text-xl">🎴</div>`}
+        </div>
+        <div class="min-w-0 flex-1">
+          <h4 class="font-bold text-xs text-slate-800 leading-snug">${esc(p.nome)}</h4>
+          <span class="block text-[10px] text-violet-600 font-bold mt-1">📦 ${esc(p.local || 'Geral')}</span>
+        </div>
+      </div>
+      <div class="flex-1">
+        ${renderProofsJoinerHtml(p, true)}
+      </div>
+    </div>
+  `).join("");
+  if (window.lucide) safeLucide();
+}
+
+if (typeof window !== 'undefined') {
+  window.abrirPaginaProofsJoiner = abrirPaginaProofsJoiner;
+  window.fecharPaginaProofsJoiner = fecharPaginaProofsJoiner;
+  window.renderizarPaginaProofsJoiner = renderizarPaginaProofsJoiner;
+}
+
 document.addEventListener("keydown", function(e) {
   if (e.key !== "Escape") return;
   const modais = [
     ["modalZoom", "fecharZoom"],
-    ["modalComprovante", "fecharModalComprovante"],
+    ["modalLoginAdmin", "fecharModalLoginAdmin"],
+    ["modalProofVinculados", "fecharModalProofVinculados"],
+    ["modalEnviarComprovante", "fecharModalEnviarComprovante"],
     ["modalCadastrarCliente", "fecharModalCadastrarCliente"],
-    ["modalEditarPC", "fecharModalEditar"],
-    ["modalHistoricoComprovantes", "fecharModalHistoricoComprovantes"],
-    ["modalArquivadosComprovantes", "fecharModalArquivadosComprovantes"],
+    ["modalEditarCard", "fecharModalEditar"],
+    ["modalStatus", "fecharModalStatus"],
+    ["modalListaClientes", "fecharModalClientes"],
+    ["modalEditarCliente", "fecharModalEditarCliente"],
+    ["modalStatusConfig", "fecharModalStatusConfig"],
     ["modalCaixasConfig", "fecharModalCaixasConfig"],
     ["modalVersoesConfig", "fecharModalVersoesConfig"],
     ["modalArtistasConfig", "fecharModalArtistasConfig"],
     ["modalItensConfig", "fecharModalItensConfig"],
-    ["modalMotivoRejeicao", "fecharModalMotivoRejeicao"]
+    ["modalRejeicao", "fecharModalRejeicao"]
   ];
   for (const [id, fnName] of modais) {
     const el = document.getElementById(id);
@@ -4757,6 +5218,11 @@ document.addEventListener("keydown", function(e) {
   const pagCat = document.getElementById("paginaCatalogo");
   if (pagCat && !pagCat.classList.contains("hidden")) {
     fecharModalBuscarCatalogo();
+    return;
+  }
+  const pagProofsJoiner = document.getElementById("paginaProofsJoiner");
+  if (pagProofsJoiner && !pagProofsJoiner.classList.contains("hidden")) {
+    fecharPaginaProofsJoiner();
     return;
   }
   const paginasAdmin = [
@@ -4837,41 +5303,28 @@ document.addEventListener("keydown", function(e) {
   </div>
 
 
-<!-- MODAL CADASTRO DE NOVA CLIENTE -->
-<div id="modalCadastrarCliente" class="hidden fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-  <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-violet-100 fade">
-    <div class="flex justify-between items-center mb-4">
-      <h3 class="font-bold text-lg text-violet-700 flex items-center gap-2">
-        <i data-lucide="user-plus" class="w-5 h-5"></i> Cadastrar Nova Cliente
-      </h3>
-      <button type="button" onclick="fecharModalCadastrarCliente()" class="text-slate-400 hover:text-slate-600 font-bold text-xl">&times;</button>
+
+
+
+  
+<!-- MODAL: LOGIN DAS ADMINS (Firebase Authentication) -->
+<div id="modalLoginAdmin" class="fixed inset-0 bg-slate-900/70 backdrop-blur-sm hidden flex items-center justify-center p-4 z-[70]">
+  <div class="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-violet-100 fade">
+    <div class="flex items-center justify-between mb-4">
+      <h3 class="font-bold text-lg text-violet-700 flex items-center gap-2"><i data-lucide="shield-check" class="w-5 h-5"></i> Entrar como Admin</h3>
+      <button type="button" onclick="fecharModalLoginAdmin()" class="text-slate-400 hover:text-slate-600 font-bold text-xl">✕</button>
     </div>
-    <div class="space-y-3">
-      <div>
-        <label class="text-xs font-bold text-slate-500">Usuário (@) *</label>
-        <input id="modalNovoUser" placeholder="ex: camily ou @camily" class="w-full px-3 py-2 rounded-xl bg-violet-50 border border-violet-200 text-xs focus:outline-none focus:ring-2 focus:ring-violet-300 mt-1">
+    <form onsubmit="confirmarLoginAdmin(event)" class="space-y-3">
+      <div class="flex gap-2">
+        <button type="button" data-admin="Aiko" onclick="selecionarAdminLogin('Aiko')" class="btn-admin-login flex-1 py-2.5 rounded-2xl text-sm font-bold border transition bg-violet-600 text-white border-violet-600 shadow">Aiko</button>
+        <button type="button" data-admin="Gabs" onclick="selecionarAdminLogin('Gabs')" class="btn-admin-login flex-1 py-2.5 rounded-2xl text-sm font-bold border transition bg-violet-50 text-violet-700 border-violet-200 hover:bg-violet-100">Gabs</button>
       </div>
-      <div>
-        <label class="text-xs font-bold text-slate-500">Nome Completo *</label>
-        <input id="modalNovoNome" placeholder="Nome da cliente" class="w-full px-3 py-2 rounded-xl bg-violet-50 border border-violet-200 text-xs focus:outline-none focus:ring-2 focus:ring-violet-300 mt-1">
-      </div>
-      <div>
-        <label class="text-xs font-bold text-slate-500">WhatsApp (com DDD)</label>
-        <input id="modalNovoWpp" placeholder="11999999999" class="w-full px-3 py-2 rounded-xl bg-violet-50 border border-violet-200 text-xs focus:outline-none focus:ring-2 focus:ring-violet-300 mt-1">
-      </div>
-      <div>
-        <label class="text-xs font-bold text-slate-500">Senha de Acesso *</label>
-        <input id="modalNovaSenha" placeholder="Senha da cliente" class="w-full px-3 py-2 rounded-xl bg-violet-50 border border-violet-200 text-xs focus:outline-none focus:ring-2 focus:ring-violet-300 mt-1">
-      </div>
-      <div class="pt-2">
-        <button onclick="salvarNovoClienteModal()" class="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 transition shadow-sm">
-          Salvar Cliente
-        </button>
-      </div>
-    </div>
+      <input id="loginAdminSenha" type="password" autocomplete="current-password" placeholder="Senha" class="w-full px-3.5 py-2.5 rounded-2xl bg-violet-50 border border-violet-200 text-sm focus:outline-none focus:ring-2 focus:ring-violet-300">
+      <p id="loginAdminErro" class="hidden text-xs text-rose-500 font-medium text-center">Senha incorreta.</p>
+      <button id="loginAdminBtn" class="w-full py-2.5 rounded-2xl bg-violet-500 text-white font-bold text-sm hover:bg-violet-600 transition disabled:opacity-60">Entrar</button>
+    </form>
   </div>
 </div>
 
-
-  </body>
+</body>
 </html>
